@@ -1650,7 +1650,7 @@
 
       <button type="button" class="nav-btn" data-screen="config" onclick="navegar('config')">
         <span class="nav-btn-left">
-          <span class="nav-icon-wrap"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></span>
+          <span class="nav-icon-wrap"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></span>
           <span class="nav-label">Configurações</span>
         </span>
       </button>
@@ -2442,7 +2442,7 @@
       };
     }
 
-    /* ==================== INTEGRAÇÃO COM "itens" DENTRO DE "patio" E "orcamentos" ==================== */
+    /* ==================== INTEGRAÇÃO COM "itens" DENTRO DE "patio" E "orcamentos_emitidos" ==================== */
     function normalizarItemDePatio(raw, fallbackDataISO = hojeISO()) {
       const src = raw && typeof raw === "object" ? raw : {};
       const nome = String(src.nome ?? src.servico ?? src.peca ?? src.descricao ?? src.titulo ?? "Serviço").trim() || "Serviço";
@@ -2547,7 +2547,7 @@
 
       return {
         ...enriquecido,
-        id: base.id || ("ORC_" + (Date.now() + "_" + Math.random().toString(36).slice(2, 6))),
+        id: base.id || base._orcDocId || ("ORC_" + (Date.now() + "_" + Math.random().toString(36).slice(2, 6))),
         dataGeracao,
         horaGeracao,
         maoDeObraGeral,
@@ -2557,52 +2557,135 @@
       };
     }
 
-    async function carregarColecaoOrcamentosOficina(idOficina) {
-  if (!idOficina) return [];
-  const colecoesPossiveis = ["orcamentos_emitidos", "orcamentos"];
-  const mapaUnificado = new Map();
+    function obterChaveUnicaOrcamento(orc, fallbackIdx = 0) {
+      const docId = String(orc?._orcDocId || "").trim();
+      if (docId) return `DOC:${docId}`;
+      const id = String(orc?.id || "").trim();
+      if (id) return `ID:${id}`;
+      const placa = normalizarPlacaChave(orc?.placa || "");
+      const data = String(orc?.dataGeracao || orc?.data || orc?.criadoEm || "").trim();
+      const total = String(orc?.total ?? orc?.valorTotal ?? "").trim();
+      if (placa || data || total) return `META:${placa}|${data}|${total}|${fallbackIdx}`;
+      return `IDX:${fallbackIdx}`;
+    }
 
-  for (const nomeCol of colecoesPossiveis) {
-    try {
-      const snap = await db.collection("oficinas").doc(idOficina).collection(nomeCol).get();
-      if (!snap || snap.empty) continue;
+    function unirListasOrcamentos(orcEstado = [], orcSubcolecao = []) {
+      const mapa = new Map();
 
-      for (const doc of snap.docs) {
-        const data = doc.data() || {};
-        const reg = {
-          ...data,
-          id: data.id || doc.id,
-          _orcDocId: doc.id,
-          _orcOrigemCol: nomeCol
-        };
+      (Array.isArray(orcEstado) ? orcEstado : []).forEach((o, idx) => {
+        const norm = normalizarOrcamentoRegistro(o);
+        const chave = obterChaveUnicaOrcamento(norm, idx);
+        mapa.set(chave, norm);
+      });
 
-        try {
-          const subItens = await doc.ref.collection("itens").get();
-          if (subItens && !subItens.empty) {
-            const itensSub = subItens.docs.map(iDoc => ({ id: iDoc.id, ...(iDoc.data() || {}) }));
-            if (!Array.isArray(reg.itens) || reg.itens.length === 0) {
-              reg.itens = itensSub;
+      (Array.isArray(orcSubcolecao) ? orcSubcolecao : []).forEach((oSub, idx) => {
+        const normSub = normalizarOrcamentoRegistro(oSub);
+        const chaveSub = obterChaveUnicaOrcamento(normSub, idx);
+
+        if (mapa.has(chaveSub)) {
+          mapa.set(chaveSub, normalizarOrcamentoRegistro({ ...mapa.get(chaveSub), ...normSub }));
+          return;
+        }
+
+        let chaveExistentePorId = null;
+        if (normSub.id) {
+          for (const [k, v] of mapa.entries()) {
+            if (String(v.id || "").trim() === String(normSub.id).trim()) {
+              chaveExistentePorId = k;
+              break;
             }
           }
-        } catch (errSub) {
-          console.warn(`Aviso ao ler subcoleção itens de ${nomeCol}/${doc.id}:`, errSub);
         }
 
-        const norm = normalizarOrcamentoRegistro(reg);
-        const chave = String(norm._orcDocId || norm.id || doc.id).trim();
-        if (!mapaUnificado.has(chave)) {
-          mapaUnificado.set(chave, norm);
+        if (chaveExistentePorId) {
+          mapa.set(chaveExistentePorId, normalizarOrcamentoRegistro({ ...mapa.get(chaveExistentePorId), ...normSub }));
         } else {
-          mapaUnificado.set(chave, normalizarOrcamentoRegistro({ ...mapaUnificado.get(chave), ...norm }));
+          mapa.set(chaveSub, normSub);
+        }
+      });
+
+      return Array.from(mapa.values());
+    }
+
+    async function carregarColecaoOrcamentosOficina(idOficina) {
+      if (!idOficina) return [];
+      const colecoesPossiveis = ["orcamentos_emitidos", "orcamentos"];
+      const mapaUnificado = new Map();
+
+      for (const nomeCol of colecoesPossiveis) {
+        try {
+          const snap = await db.collection("oficinas").doc(idOficina).collection(nomeCol).get();
+          if (!snap || snap.empty) continue;
+
+          for (const doc of snap.docs) {
+            const data = doc.data() || {};
+            const reg = {
+              ...data,
+              id: data.id || doc.id,
+              _orcDocId: doc.id,
+              _orcOrigemCol: nomeCol
+            };
+
+            try {
+              const subItens = await doc.ref.collection("itens").get();
+              if (subItens && !subItens.empty) {
+                const itensSub = subItens.docs.map(iDoc => ({ id: iDoc.id, ...(iDoc.data() || {}) }));
+                if (!Array.isArray(reg.itens) || reg.itens.length === 0) {
+                  reg.itens = itensSub;
+                }
+              }
+            } catch (errSub) {
+              console.warn(`Aviso ao ler subcoleção itens de ${nomeCol}/${doc.id}:`, errSub);
+            }
+
+            const norm = normalizarOrcamentoRegistro(reg);
+            const chave = String(norm._orcDocId || norm.id || doc.id).trim();
+            if (!mapaUnificado.has(chave)) {
+              mapaUnificado.set(chave, norm);
+            } else {
+              mapaUnificado.set(chave, normalizarOrcamentoRegistro({ ...mapaUnificado.get(chave), ...norm }));
+            }
+          }
+        } catch (err) {
+          console.warn(`Aviso ao ler subcoleção ${nomeCol} da oficina:`, err);
         }
       }
-    } catch (err) {
-      console.warn(`Aviso ao ler subcoleção ${nomeCol} da oficina:`, err);
-    }
-  }
 
-  return Array.from(mapaUnificado.values());
-}
+      return Array.from(mapaUnificado.values());
+    }
+
+    async function sincronizarOrcamentosEmitidosNoFirestore(idOficina, orcamentosLista) {
+      if (!idOficina || !window.sessaoOficina.ativa || !Array.isArray(orcamentosLista)) return;
+      try {
+        const colRef = db.collection("oficinas").doc(idOficina).collection("orcamentos_emitidos");
+        const idsAtuais = new Set();
+
+        for (let idx = 0; idx < orcamentosLista.length; idx++) {
+          const o = normalizarOrcamentoRegistro(orcamentosLista[idx]);
+          const docId = String(o._orcDocId || o.id || `ORC_${idx}`).trim();
+          o._orcDocId = docId;
+          idsAtuais.add(docId);
+
+          await colRef.doc(docId).set({
+            ...o,
+            id: o.id || docId,
+            idOficina,
+            atualizadoEm: new Date().toISOString()
+          }, { merge: true });
+        }
+
+        const existentes = await colRef.get();
+        if (existentes && !existentes.empty) {
+          for (const oldDoc of existentes.docs) {
+            if (!idsAtuais.has(oldDoc.id)) {
+              await oldDoc.ref.delete().catch(() => {});
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("Aviso ao sincronizar orcamentos_emitidos no Firestore:", err);
+      }
+    }
 
     async function carregarColecaoPatioComItens(idOficina) {
       if (!idOficina) return [];
@@ -2985,6 +3068,7 @@
           });
 
         await sincronizarItensNaColecaoPatio(idOficina, estadoAtual.patio || []);
+        await sincronizarOrcamentosEmitidosNoFirestore(idOficina, estadoAtual.orcamentos || []);
       } catch (err) {
         console.error("Erro ao salvar estado no Firestore:", err);
       }
@@ -3029,26 +3113,7 @@
       }
 
       const orcamentosSub = await carregarColecaoOrcamentosOficina(idOficina);
-      if (orcamentosSub.length > 0) {
-        const mapaOrc = new Map();
-        for (const o of (estadoCarregado.orcamentos || [])) {
-          const k = String(o._orcDocId || o.id || "").trim();
-          if (k) mapaOrc.set(k, o);
-        }
-        const mescladosOrc = orcamentosSub.map(itemSub => {
-          const k = String(itemSub._orcDocId || itemSub.id || "").trim();
-          const ant = mapaOrc.get(k) || {};
-          return normalizarOrcamentoRegistro({ ...ant, ...itemSub });
-        });
-        for (const [k, o] of mapaOrc.entries()) {
-          if (!mescladosOrc.some(m => String(m._orcDocId || m.id || "").trim() === k)) {
-            mescladosOrc.push(normalizarOrcamentoRegistro(o));
-          }
-        }
-        estadoCarregado.orcamentos = mescladosOrc;
-      } else {
-        estadoCarregado.orcamentos = (estadoCarregado.orcamentos || []).map(o => normalizarOrcamentoRegistro(o));
-      }
+      estadoCarregado.orcamentos = unirListasOrcamentos(estadoCarregado.orcamentos, orcamentosSub);
 
       const patioColecao = await carregarColecaoPatioComItens(idOficina);
       if (patioColecao.length > 0) {
@@ -5358,111 +5423,115 @@
                 <div><b>WhatsApp:</b> ${escapeHtml(item.whatsapp || "-")}</div>
                 <div><b>KM Atual:</b> ${escapeHtml(item.km || "-")}</div>
                 <div><b>Entrada:</b> ${escapeHtml(item.dataEntrada || "-")} ${escapeHtml(item.horaEntrada || "")}</div>
-                <div><b>Mão de Obra:</b> <b style="color:var(--primary);">${fmtBRL(maoDeObraValor)}</b></div>
+                <div><b>Mão de Obra:</b> ${fmtBRL(maoDeObraValor)}</div>
               </div>
               <div class="os-detail-list">
-                <div style="margin-bottom:4px;"><b>Itens / Serviços e Peças (${itens.length}):</b></div>
+                <div style="margin-bottom:4px;color:#fff;font-weight:700;">Serviços e Peças da OS (${itens.length}):</div>
                 ${itensHtml}
               </div>
               ${resumoValoresHtml}
               ${obsHtml}
             </div>
             <div class="card-actions">
-              <button type="button" class="btn btn-secondary" onclick="abrirTelaEdicao('patio', ${idx})">Editar / Itens</button>
-              <button type="button" class="btn btn-success" onclick="abrirModalBaixa(${idx})">Dar Baixa</button>
-              <button type="button" class="btn btn-danger" onclick="removerDoPatio(${idx})">Excluir</button>
+              <button type="button" class="btn btn-secondary" onclick="abrirTelaEdicao('patio', ${idx})">Editar / Add Serviço</button>
+              <button type="button" class="btn btn-secondary" onclick="enviarWhatsAppPatio(${idx})">WhatsApp</button>
+              <button type="button" class="btn btn-success" onclick="abrirModalBaixa(${idx})">Dar Baixa / Saída</button>
             </div>
           </div>
         `;
       }).join("");
     }
 
-    function removerDoPatio(idx) {
-      if (!confirm("Remover este veículo do pátio?")) return;
-      state.patio.splice(idx, 1);
+    function criarOsTeste() {
+      const agora = new Date();
+      const nova = {
+        id: "OS_" + agora.getTime(),
+        cliente: "Cliente Teste",
+        whatsapp: "(19) 99999-9999",
+        modelo: "Renault Clio 1.0 16V",
+        ano: "2016",
+        placa: "ABC" + Math.floor(1000 + Math.random() * 9000),
+        km: "85400",
+        obsMecanico: "Vi que a correia auxiliar está ressecada e recomendo a troca preventiva.",
+        dataEntrada: agora.toLocaleDateString("pt-BR"),
+        horaEntrada: agora.toLocaleTimeString("pt-BR"),
+        maoDeObraGeral: 100,
+        servicosAtuais: [
+          {
+            id: "item_1",
+            nome: "Troca de Óleo e Filtro",
+            qtdPeca: 1,
+            valorPeca: 160,
+            garantiaDias: 90,
+            dataBaseGarantiaISO: hojeISO(),
+            oleoTipo: "5W30",
+            oleoMarca: "MOTUL",
+            detalhes: "Sintético"
+          }
+        ],
+        itens: [
+          {
+            id: "item_1",
+            nome: "Troca de Óleo e Filtro",
+            qtdPeca: 1,
+            valorPeca: 160,
+            garantiaDias: 90,
+            dataBaseGarantiaISO: hojeISO(),
+            oleoTipo: "5W30",
+            oleoMarca: "MOTUL",
+            detalhes: "Sintético"
+          }
+        ],
+        status: "NO_PATIO"
+      };
+      state.patio.unshift(nova);
+      upsertCliente(nova);
+      registrarMonitoramentoPreventivo(nova);
+      sincronizarPassagemHistorico(nova, "Entrada no Pátio");
       saveState();
-      renderizarPatio();
-      renderizarFinanceiro();
+      navegar("patio");
     }
 
     function preencherClientesSalvosOS() {
+      const datalist = document.getElementById("lista-clientes-salvos");
       const sel = document.getElementById("atalho-cliente-os");
-      const dl = document.getElementById("lista-clientes-salvos");
-      if (!sel) return;
-      const atual = sel.value;
-      sel.innerHTML = `<option value="">Selecionar cliente salvo...</option>` +
-        state.clientes.map((c, idx) => {
-          const norm = normalizarClienteCadastro(c);
-          const nome = norm.cliente || "Cliente";
-          const veic = norm.modelo && norm.modelo !== "-" ? norm.modelo : "";
-          const placa = norm.placa && norm.placa !== "-" ? norm.placa : "";
-          const label = [nome, veic, placa].filter(Boolean).join(" • ");
-          return `<option value="${idx}">${escapeHtml(label)}</option>`;
-        }).join("");
-      if (atual !== "" && state.clientes[Number(atual)]) {
-        sel.value = atual;
+      if (datalist) {
+        datalist.innerHTML = state.clientes
+          .map(c => `<option value="${escapeHtml(c.cliente || "")}">${escapeHtml(c.placa || "")} - ${escapeHtml(fmtVeiculo(c))}</option>`)
+          .join("");
       }
-      if (dl) {
-        dl.innerHTML = state.clientes.map(c => {
-          const norm = normalizarClienteCadastro(c);
-          return norm.cliente && norm.cliente !== "-" ? `<option value="${escapeHtml(norm.cliente)}"></option>` : "";
-        }).join("");
+      if (sel) {
+        sel.innerHTML = `<option value="">Selecionar cliente salvo...</option>` +
+          state.clientes.map((c, idx) => `<option value="${idx}">${escapeHtml(c.cliente || "Cliente")} — ${escapeHtml((c.placa || "-").toUpperCase())} (${escapeHtml(c.modelo || "Veículo")})</option>`).join("");
       }
     }
 
-    function preencherClienteNosCamposOS(cBruto) {
-      if (!cBruto) return;
-      const c = normalizarClienteCadastro(cBruto);
-      const inpCliente = document.getElementById("os-cliente");
-      const inpWa = document.getElementById("os-whatsapp");
-      const inpModelo = document.getElementById("os-modelo");
-      const inpAno = document.getElementById("os-ano");
-      const inpPlaca = document.getElementById("os-placa");
-      const inpKm = document.getElementById("os-km");
-      const inpObs = document.getElementById("os-obs-mecanico");
-
-      if (inpCliente && c.cliente && c.cliente !== "-") inpCliente.value = c.cliente;
-      if (inpWa && c.whatsapp && c.whatsapp !== "-") inpWa.value = c.whatsapp;
-      if (inpModelo && c.modelo && c.modelo !== "-") inpModelo.value = c.modelo;
-      if (inpAno && c.ano) inpAno.value = c.ano;
-      if (inpPlaca && c.placa && c.placa !== "-") inpPlaca.value = c.placa;
-      if (inpKm && c.km !== undefined && c.km !== null && String(c.km).trim() !== "" && c.km !== "-") {
-        inpKm.value = String(c.km);
-      }
-      if (inpObs && c.obs && !inpObs.value.trim()) {
-        inpObs.value = c.obs;
+    function preencherDadosDoClienteNaOS(cli) {
+      if (!cli) return;
+      document.getElementById("os-cliente").value = cli.cliente || "";
+      document.getElementById("os-whatsapp").value = (cli.whatsapp && cli.whatsapp !== "-") ? cli.whatsapp : "";
+      document.getElementById("os-modelo").value = (cli.modelo && cli.modelo !== "-") ? cli.modelo : "";
+      document.getElementById("os-ano").value = cli.ano || "";
+      document.getElementById("os-placa").value = (cli.placa && cli.placa !== "-") ? cli.placa : "";
+      document.getElementById("os-km").value = (cli.km && cli.km !== "-") ? cli.km : "";
+      if (cli.obs && !document.getElementById("os-obs-mecanico").value.trim()) {
+        document.getElementById("os-obs-mecanico").value = cli.obs;
       }
     }
 
     function aplicarClienteSalvoOS() {
       const sel = document.getElementById("atalho-cliente-os");
       if (!sel || sel.value === "") return;
-      const c = state.clientes[Number(sel.value)];
-      if (!c) return;
-      preencherClienteNosCamposOS(c);
+      const cli = state.clientes[Number(sel.value)];
+      if (cli) preencherDadosDoClienteNaOS(cli);
     }
 
     function sincronizarClienteDigitado() {
-      const val = (document.getElementById("os-cliente")?.value || "").trim().toLowerCase();
-      if (!val) return;
-      const sel = document.getElementById("atalho-cliente-os");
-      const idx = state.clientes.findIndex(c => {
-        const norm = normalizarClienteCadastro(c);
-        return (norm.cliente || "").trim().toLowerCase() === val;
-      });
-      if (idx >= 0) {
-        if (sel) sel.value = String(idx);
-        const c = state.clientes[idx];
-        const inpWa = document.getElementById("os-whatsapp");
-        const inpModelo = document.getElementById("os-modelo");
-        const inpAno = document.getElementById("os-ano");
-        const inpPlaca = document.getElementById("os-placa");
-        const inpKm = document.getElementById("os-km");
-        if (inpWa && !inpWa.value.trim() && c.whatsapp && c.whatsapp !== "-") inpWa.value = c.whatsapp;
-        if (inpModelo && !inpModelo.value.trim() && c.modelo && c.modelo !== "-") inpModelo.value = c.modelo;
-        if (inpAno && !inpAno.value.trim() && c.ano) inpAno.value = c.ano;
-        if (inpPlaca && !inpPlaca.value.trim() && c.placa && c.placa !== "-") inpPlaca.value = c.placa;
-        if (inpKm && !inpKm.value.trim() && c.km && c.km !== "-") inpKm.value = c.km;
+      const nome = (document.getElementById("os-cliente").value || "").trim().toLowerCase();
+      if (!nome) return;
+      const encontrado = state.clientes.find(c => (c.cliente || "").trim().toLowerCase() === nome);
+      if (encontrado) {
+        preencherDadosDoClienteNaOS(encontrado);
       }
     }
 
@@ -5470,20 +5539,22 @@
       const sel = document.getElementById("atalho-servico-os");
       if (!sel) return;
       sel.innerHTML = `<option value="">Puxar serviço cadastrado...</option>` +
-        state.servicos.map(s => `<option value="${encodeURIComponent(s.nome)}">${escapeHtml(s.nome)}</option>`).join("");
+        state.servicos.map((s, idx) => `<option value="${idx}">${escapeHtml(s.nome)}</option>`).join("");
     }
 
     function aplicarAtalhoServicoOS() {
-      const sel = document.getElementById("atalho-servico-os");
-      if (!sel.value) return;
-      document.getElementById("serv-nome").value = decodeURIComponent(sel.value);
-      sel.value = "";
+      const idx = document.getElementById("atalho-servico-os").value;
+      if (idx === "") return;
+      const s = state.servicos[Number(idx)];
+      if (!s) return;
+      document.getElementById("serv-nome").value = s.nome;
+      document.getElementById("atalho-servico-os").value = "";
       atualizarBlocoOleoNovaOS();
     }
 
     function adicionarServicoTemp() {
       const nome = document.getElementById("serv-nome").value.trim();
-      if (!nome) return alert("Digite o nome do serviço ou peça.");
+      if (!nome) return alert("Informe o nome do serviço ou peça.");
       const qtdPeca = Math.max(1, parseInt(document.getElementById("serv-qtd").value || "1", 10) || 1);
       const valorPeca = parseBRL(document.getElementById("serv-valor").value);
       const garantiaDias = Math.max(0, parseInt(document.getElementById("serv-garantia-dias")?.value || "90", 10) || 0);
@@ -5493,7 +5564,7 @@
       const oleoMarca = isOleo ? (document.getElementById("serv-oleo-marca")?.value || "").trim() : "";
 
       servicosTemp.push({
-        id: "item_" + Date.now() + "_" + (servicosTemp.length + 1),
+        id: `item_${servicosTemp.length + 1}`,
         nome,
         qtdPeca,
         valorPeca,
@@ -5528,7 +5599,9 @@
         return `
           <div class="item-line">
             <span>
-              <b>${escapeHtml(s.nome)}</b>${oleoTxt ? ` [${escapeHtml(oleoTxt)}]` : ""} • Qtd: ${s.qtdPeca} • ${fmtBRL(s.valorPeca)}${Number(s.garantiaDias || 0) > 0 ? ` • Garantia: ${s.garantiaDias}d` : ""}${s.detalhes ? ` (${escapeHtml(s.detalhes)})` : ""}
+              <b>${i + 1}. ${escapeHtml(s.nome)}</b>
+              ${oleoTxt ? ` • <span class="tag">${escapeHtml(oleoTxt)}</span>` : ""}
+              • Qtd: <b>${s.qtdPeca}</b> • ${fmtBRL(s.valorPeca)} • Garantia: <b>${s.garantiaDias ?? 90} dias</b> ${s.detalhes ? `(${escapeHtml(s.detalhes)})` : ""}
             </span>
             <button type="button" class="btn btn-danger" style="padding:6px 10px;" onclick="removerServicoTemp(${i})">Remover</button>
           </div>
@@ -5536,69 +5609,23 @@
       }).join("");
     }
 
-    function limparFormOS() {
-      ["os-cliente", "os-whatsapp", "os-modelo", "os-ano", "os-placa", "os-km", "os-obs-mecanico", "serv-nome", "serv-valor", "serv-obs", "os-mo"]
-        .forEach(id => {
-          const el = document.getElementById(id);
-          if (el) el.value = "";
-        });
-      document.getElementById("serv-qtd").value = "1";
-      if (document.getElementById("serv-garantia-dias")) document.getElementById("serv-garantia-dias").value = "90";
-      const selCli = document.getElementById("atalho-cliente-os");
-      if (selCli) selCli.value = "";
-      atualizarBlocoOleoNovaOS();
-      servicosTemp = [];
-      renderizarServicosTemp();
-    }
-
-    function coletarDadosOS() {
+    function lerDadosFormOS() {
       const cliente = document.getElementById("os-cliente").value.trim();
       const modelo = document.getElementById("os-modelo").value.trim();
       const placa = document.getElementById("os-placa").value.trim().toUpperCase();
       if (!cliente || !modelo || !placa) {
-        alert("Preencha ao menos Nome do Cliente, Veículo / Modelo e Placa.");
+        alert("Preencha Nome do Cliente, Veículo/Modelo e Placa.");
         return null;
       }
-
-      const pendenteNome = document.getElementById("serv-nome").value.trim();
-      if (pendenteNome) {
-        const pendenteQtd = Math.max(1, parseInt(document.getElementById("serv-qtd").value || "1", 10) || 1);
-        const pendenteVal = parseBRL(document.getElementById("serv-valor").value);
-        const pendenteGar = Math.max(0, parseInt(document.getElementById("serv-garantia-dias")?.value || "90", 10) || 0);
-        const pendenteObs = document.getElementById("serv-obs").value.trim();
-        const isOleo = ehServicoTrocaOleo(pendenteNome);
-        const pendenteTipo = isOleo ? (document.getElementById("serv-oleo-tipo")?.value || "").trim() : "";
-        const pendenteMarca = isOleo ? (document.getElementById("serv-oleo-marca")?.value || "").trim() : "";
-        servicosTemp.push({
-          id: "item_" + Date.now() + "_" + (servicosTemp.length + 1),
-          nome: pendenteNome,
-          qtdPeca: pendenteQtd,
-          valorPeca: pendenteVal,
-          garantiaDias: pendenteGar,
-          dataBaseGarantiaISO: hojeISO(),
-          oleoTipo: pendenteTipo,
-          oleoMarca: pendenteMarca,
-          detalhes: pendenteObs
-        });
-        document.getElementById("serv-nome").value = "";
-        document.getElementById("serv-qtd").value = "1";
-        document.getElementById("serv-valor").value = "";
-        if (document.getElementById("serv-garantia-dias")) document.getElementById("serv-garantia-dias").value = "90";
-        document.getElementById("serv-obs").value = "";
-        atualizarBlocoOleoNovaOS();
-        renderizarServicosTemp();
-      }
-
-      const mo = parseBRL(document.getElementById("os-mo").value);
-      const itensCopia = servicosTemp.map((s, idx) => ({
+      const agora = new Date();
+      const baseISO = hojeISO();
+      const itensNorm = servicosTemp.map((s, idx) => ({
         ...s,
         id: s.id || `item_${idx + 1}`,
-        garantiaDias: Math.max(0, parseInt(s.garantiaDias ?? 90, 10) || 0),
-        dataBaseGarantiaISO: s.dataBaseGarantiaISO || hojeISO()
+        dataBaseGarantiaISO: s.dataBaseGarantiaISO || baseISO
       }));
-      const somaPecas = itensCopia.reduce((acc, s) => acc + s.qtdPeca * parseBRL(s.valorPeca), 0);
       return {
-        id: "OS_" + Date.now(),
+        id: "OS_" + agora.getTime(),
         cliente,
         whatsapp: document.getElementById("os-whatsapp").value.trim(),
         modelo,
@@ -5606,55 +5633,39 @@
         placa,
         km: document.getElementById("os-km").value.trim(),
         obsMecanico: document.getElementById("os-obs-mecanico").value.trim(),
-        maoDeObraGeral: mo,
-        servicosAtuais: itensCopia,
-        itens: itensCopia.map(i => ({ ...i })),
-        total: somaPecas + mo
+        maoDeObraGeral: parseBRL(document.getElementById("os-mo").value),
+        servicosAtuais: itensNorm,
+        itens: itensNorm.map(i => ({ ...i })),
+        dataEntrada: agora.toLocaleDateString("pt-BR"),
+        horaEntrada: agora.toLocaleTimeString("pt-BR")
       };
     }
 
-    function upsertCliente(dados) {
-      const dadosEnriquecidos = enriquecerDadosComCadastroCliente(dados);
-      const nome = (dadosEnriquecidos.cliente || "").trim();
-      const modelo = (dadosEnriquecidos.modelo || "").trim();
-      const placa = (dadosEnriquecidos.placa || "").trim().toUpperCase();
-      if (!nome && !modelo && !placa) return;
-
-      const idx = state.clientes.findIndex(c => {
-        const norm = normalizarClienteCadastro(c);
-        return (placa && norm.placa === placa) ||
-          ((norm.cliente || "").toLowerCase() === nome.toLowerCase() && (norm.modelo || "").toLowerCase() === modelo.toLowerCase());
+    function limparFormOS() {
+      ["os-cliente", "os-whatsapp", "os-modelo", "os-ano", "os-placa", "os-km", "os-obs-mecanico", "os-mo", "serv-nome", "serv-valor", "serv-obs"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
       });
-
-      const anterior = idx >= 0 ? normalizarClienteCadastro(state.clientes[idx]) : {};
-      const novoObj = normalizarClienteCadastro({
-        ...anterior,
-        cliente: nome || anterior.cliente || "-",
-        whatsapp: dadosEnriquecidos.whatsapp || anterior.whatsapp || "-",
-        modelo: modelo || anterior.modelo || "-",
-        ano: dadosEnriquecidos.ano || anterior.ano || "",
-        placa: placa || anterior.placa || "-",
-        km: dadosEnriquecidos.km || anterior.km || "-",
-        obs: dadosEnriquecidos.obsMecanico || anterior.obs || ""
-      });
-
-      if (idx >= 0) {
-        state.clientes[idx] = novoObj;
-      } else {
-        state.clientes.unshift(novoObj);
-      }
-      preencherClientesSalvosOS();
+      const selCli = document.getElementById("atalho-cliente-os");
+      if (selCli) selCli.value = "";
+      document.getElementById("serv-qtd").value = "1";
+      if (document.getElementById("serv-garantia-dias")) document.getElementById("serv-garantia-dias").value = "90";
+      servicosTemp = [];
+      atualizarBlocoOleoNovaOS();
+      renderizarServicosTemp();
     }
 
     function gerarOrcamentoDaOS() {
-      const dados = coletarDadosOS();
+      const dados = lerDadosFormOS();
       if (!dados) return;
       const agora = new Date();
+      const totais = calcTotais(dados);
       const orc = normalizarOrcamentoRegistro({
         ...dados,
-        id: "ORC_" + Date.now(),
+        id: "ORC_" + agora.getTime(),
         dataGeracao: agora.toLocaleDateString("pt-BR"),
         horaGeracao: agora.toLocaleTimeString("pt-BR"),
+        total: totais.total,
         status: "ORCAMENTO_GERADO"
       });
       state.orcamentos.unshift(orc);
@@ -5666,20 +5677,13 @@
     }
 
     function salvarOSNoPatio() {
-      const dados = coletarDadosOS();
+      const dados = lerDadosFormOS();
       if (!dados) return;
-      const agora = new Date();
-      const osPatio = sincronizarCamposItensNoVeiculo({
-        ...dados,
-        _patioDocId: dados.id,
-        dataEntrada: agora.toLocaleDateString("pt-BR"),
-        horaEntrada: agora.toLocaleTimeString("pt-BR"),
-        status: "NO_PATIO"
-      });
-      state.patio.unshift(osPatio);
-      upsertCliente(osPatio);
-      registrarMonitoramentoPreventivo(osPatio);
-      sincronizarPassagemHistorico(osPatio, "Entrada no Pátio");
+      const novaOS = sincronizarCamposItensNoVeiculo({ ...dados, status: "NO_PATIO" });
+      state.patio.unshift(novaOS);
+      upsertCliente(novaOS);
+      registrarMonitoramentoPreventivo(novaOS);
+      sincronizarPassagemHistorico(novaOS, "Entrada no Pátio");
       saveState();
       limparFormOS();
       navegar("patio");
@@ -5687,61 +5691,69 @@
 
     function renderizarOrcamentosGerados() {
       const box = document.getElementById("lista-orcamentos-gerados");
-      const statusEl = document.getElementById("status-orcamentos");
-      if (!box || !statusEl) return;
-
-      statusEl.textContent = `${state.orcamentos.length} orçamento(s) gerado(s)`;
+      document.getElementById("status-orcamentos").textContent = `${state.orcamentos.length} orçamento(s) gerado(s)`;
       if (!state.orcamentos.length) {
-        box.innerHTML = `<div class="empty-state">Nenhum orçamento gerado ainda.<br/>Preencha os dados em <b>Nova OS / Entrada</b> e clique em <b>Gerar Orçamento</b>.</div>`;
+        box.innerHTML = `<div class="empty-state">Nenhum orçamento gerado ainda. Preencha os dados em <b>Nova OS / Entrada</b> e clique em <b>Gerar Orçamento</b>.</div>`;
         return;
       }
+      box.innerHTML = state.orcamentos.map((oBruto, idx) => {
+        const o = normalizarOrcamentoRegistro(oBruto);
+        const totais = calcTotais(o);
+        const itens = obterItensDoVeiculoPatio(o);
+        const maoDeObraValor = parseBRL(o?.maoDeObraGeral ?? totais.mo);
 
-      box.innerHTML = state.orcamentos.map((orcBruto, idx) => {
-        const orc = normalizarOrcamentoRegistro(orcBruto);
-        const itens = obterItensDoVeiculoPatio(orc);
-        const totais = calcTotais(orc);
         const itensHtml = itens.length
           ? itens.map((s, i) => {
-              const qtd = Math.max(1, parseInt(s.qtdPeca ?? s.qtd ?? s.quantidade ?? 1, 10) || 1);
-              const valUnit = parseBRL(s.valorPeca ?? s.valor ?? s.preco ?? 0);
-              const subItem = qtd * valUnit;
+              const qtd = Math.max(1, parseInt(s.qtdPeca || 1, 10) || 1);
+              const valorUnit = parseBRL(s.valorPeca);
+              const subtotalItem = qtd * valorUnit;
+              const diasGar = Math.max(0, parseInt(s.garantiaDias ?? 90, 10) || 0);
               const oleoTxt = formatarResumoOleo(s);
-              const garDias = Math.max(0, parseInt(s.garantiaDias ?? 0, 10) || 0);
-              return `<div>• <b>${i + 1}. ${escapeHtml(s.nome || "Serviço")}</b>${oleoTxt ? ` [${escapeHtml(oleoTxt)}]` : ""} — Qtd: <b>${qtd}</b> • Unit.: <b>${fmtBRL(valUnit)}</b> • Subtotal: <b>${fmtBRL(subItem)}</b>${garDias > 0 ? ` • Garantia: <b>${garDias}d</b>` : ""}${s.detalhes ? ` — <i>${escapeHtml(s.detalhes)}</i>` : ""}</div>`;
+              return `<div>• <b>${i + 1}. ${escapeHtml(s.nome || "Serviço")}</b>${oleoTxt ? ` [${escapeHtml(oleoTxt)}]` : ""} — Qtd: <b>${qtd}</b> • Unit.: <b>${fmtBRL(valorUnit)}</b> • Subtotal: <b>${fmtBRL(subtotalItem)}</b>${diasGar > 0 ? ` • Garantia: <b>${diasGar} dias</b>` : ""}${s.detalhes ? ` • Obs: <i>${escapeHtml(s.detalhes)}</i>` : ""}</div>`;
             }).join("")
-          : `<div>• Nenhum serviço ou peça adicionado</div>`;
+          : `<div>• Nenhum item discriminado neste orçamento.</div>`;
 
-        const obsHtml = orc.obsMecanico
-          ? `<div class="obs-aviso-box"><b>Aviso do Mecânico ao Cliente:</b> ${escapeHtml(orc.obsMecanico)}</div>`
+        const resumoValoresHtml = `
+          <div class="os-detail-grid" style="margin-top:8px;">
+            <div><b>Itens / Peças:</b> ${fmtBRL(totais.somaPecas)}</div>
+            <div><b>Mão de Obra:</b> ${fmtBRL(totais.mo)}</div>
+            <div><b>Valor do Orçamento (Total):</b> <b style="color:var(--primary);">${fmtBRL(totais.total)}</b></div>
+          </div>
+        `;
+
+        const obsHtml = o.obsMecanico
+          ? `<div class="obs-aviso-box"><b>Aviso do Mecânico ao Cliente:</b> ${escapeHtml(o.obsMecanico)}</div>`
           : "";
 
         return `
           <div class="os-card">
             <div style="flex:1;min-width:260px;">
               <div class="os-main-title">
-                <span>${escapeHtml(orc.cliente || "Cliente")} — ${escapeHtml(fmtVeiculo(orc))}</span>
-                ${orc.placa ? `<span class="tag">${escapeHtml(orc.placa.toUpperCase())}</span>` : ""}
-                <span class="tag amber">Orçamento</span>
+                <span>${escapeHtml(fmtVeiculo(o))}</span>
+                ${o.ano ? `<span class="tag">Ano ${escapeHtml(o.ano)}</span>` : ""}
+                <span class="tag">${escapeHtml((o.placa || "-").toUpperCase())}</span>
+                <span class="tag green">Orçamento</span>
               </div>
               <div class="os-detail-grid">
-                <div><b>WhatsApp:</b> ${escapeHtml(orc.whatsapp || "-")}</div>
-                <div><b>KM Atual:</b> ${escapeHtml(orc.km || "-")}</div>
-                <div><b>Gerado em:</b> ${escapeHtml(orc.dataGeracao || "-")}${orc.horaGeracao ? ` às ${escapeHtml(orc.horaGeracao)}` : ""}</div>
-                <div><b>Peças / Itens:</b> ${fmtBRL(totais.somaPecas)}</div>
-                <div><b>Mão de Obra:</b> ${fmtBRL(totais.mo)}</div>
-                <div><b>Total:</b> <b style="color:var(--primary);">${fmtBRL(totais.total)}</b></div>
+                <div><b>Cliente:</b> ${escapeHtml(o.cliente || "-")}</div>
+                <div><b>WhatsApp:</b> ${escapeHtml(o.whatsapp || "-")}</div>
+                <div><b>KM Atual:</b> ${escapeHtml(o.km || "-")}</div>
+                <div><b>Data:</b> ${escapeHtml(o.dataGeracao || "-")} ${escapeHtml(o.horaGeracao || "")}</div>
+                <div><b>Mão de Obra:</b> ${fmtBRL(maoDeObraValor)}</div>
               </div>
               <div class="os-detail-list">
-                <div style="margin-bottom:4px;"><b>Serviços / Peças (${itens.length}):</b></div>
+                <div style="margin-bottom:4px;color:#fff;font-weight:700;">Serviços e Peças do Orçamento (${itens.length}):</div>
                 ${itensHtml}
               </div>
+              ${resumoValoresHtml}
               ${obsHtml}
             </div>
             <div class="card-actions">
-              <button type="button" class="btn btn-secondary" onclick="abrirTelaEdicao('orcamento', ${idx})">Editar</button>
-              <button type="button" class="btn btn-success" onclick="aprovarOrcamentoParaPatio(${idx})">Aprovar e Enviar ao Pátio</button>
-              <button type="button" class="btn" onclick="enviarOrcamentoWhatsApp(${idx})">WhatsApp</button>
-              <button type="button" class="btn btn-danger" onclick="excluirOrcamentoGerado(${idx})">Excluir</button>
+              <button type="button" class="btn btn-secondary" onclick="abrirTelaEdicao('orcamento', ${idx})">Editar Dados</button>
+              <button type="button" class="btn btn-secondary" onclick="enviarOrcamentoWhatsApp(${idx})">WhatsApp</button>
+              <button type="button" class="btn" onclick="imprimirOrcamento(${idx})">Imprimir / PDF</button>
+              <button type="button" class="btn btn-success" onclick="aprovarOrcamentoParaPatio(${idx})">Aprovar p/ Pátio</button>
+              <button type="button" class="btn btn-danger" onclick="excluirOrcamento(${idx})">Excluir</button>
             </div>
           </div>
         `;
@@ -5749,380 +5761,150 @@
     }
 
     function aprovarOrcamentoParaPatio(idx) {
-      const orcBruto = state.orcamentos[idx];
-      if (!orcBruto) return;
-      const orc = normalizarOrcamentoRegistro(orcBruto);
+      const oBruto = state.orcamentos[idx];
+      if (!oBruto) return;
+      const o = normalizarOrcamentoRegistro(oBruto);
       const agora = new Date();
-      const itens = obterItensDoVeiculoPatio(orc).map(i => ({ ...i }));
-      const osPatio = sincronizarCamposItensNoVeiculo({
-        ...orc,
-        id: "OS_" + Date.now(),
-        _patioDocId: "OS_" + Date.now(),
+      const baseISO = hojeISO();
+      const itensNorm = obterItensDoVeiculoPatio(o).map((s, i) => ({
+        ...s,
+        id: s.id || `item_${i + 1}`,
+        dataBaseGarantiaISO: s.dataBaseGarantiaISO || baseISO
+      }));
+      const novaOS = sincronizarCamposItensNoVeiculo({
+        ...o,
+        id: "OS_" + agora.getTime(),
+        servicosAtuais: itensNorm,
+        itens: itensNorm.map(i => ({ ...i })),
         dataEntrada: agora.toLocaleDateString("pt-BR"),
         horaEntrada: agora.toLocaleTimeString("pt-BR"),
-        servicosAtuais: itens,
-        itens,
         status: "NO_PATIO"
       });
-      state.patio.unshift(osPatio);
+      state.patio.unshift(novaOS);
       state.orcamentos.splice(idx, 1);
-      upsertCliente(osPatio);
-      registrarMonitoramentoPreventivo(osPatio);
-      sincronizarPassagemHistorico(osPatio, "Orçamento Aprovado -> Entrada no Pátio");
+      registrarMonitoramentoPreventivo(novaOS);
+      sincronizarPassagemHistorico(novaOS, "Orçamento Aprovado para o Pátio");
       saveState();
-      renderizarOrcamentosGerados();
-      renderizarPatio();
-      renderizarMonitoramentoPreventivas();
-      renderizarHistorico();
-      renderizarFinanceiro();
       navegar("patio");
     }
 
-    function excluirOrcamentoGerado(idx) {
-      if (!confirm("Excluir este orçamento?")) return;
+    function excluirOrcamento(idx) {
+      if (!confirm("Deseja excluir este orçamento?")) return;
       state.orcamentos.splice(idx, 1);
       saveState();
       renderizarOrcamentosGerados();
     }
 
     function enviarOrcamentoWhatsApp(idx) {
-      const orcBruto = state.orcamentos[idx];
-      if (!orcBruto) return;
-      const orc = normalizarOrcamentoRegistro(orcBruto);
-      const itens = obterItensDoVeiculoPatio(orc);
-      const totais = calcTotais(orc);
-      const itensTxt = itens.length
-        ? itens.map(s => {
-            const qtd = Math.max(1, parseInt(s.qtdPeca ?? s.qtd ?? s.quantidade ?? 1, 10) || 1);
-            const valUnit = parseBRL(s.valorPeca ?? s.valor ?? s.preco ?? 0);
-            const oleoTxt = formatarResumoOleo(s);
-            return `• ${s.nome}${oleoTxt ? ` [${oleoTxt}]` : ""} (${qtd}x) - ${fmtBRL(qtd * valUnit)}${s.detalhes ? ` [${s.detalhes}]` : ""}`;
-          }).join("\n")
-        : "• Serviços a combinar";
-
+      const oBruto = state.orcamentos[idx];
+      if (!oBruto) return;
+      const o = normalizarOrcamentoRegistro(oBruto);
+      const totais = calcTotais(o);
+      const itens = obterItensDoVeiculoPatio(o).map(s => {
+        const oleoTxt = formatarResumoOleo(s);
+        return `• ${s.nome}${oleoTxt ? ` [${oleoTxt}]` : ""} (Qtd ${s.qtdPeca}): ${fmtBRL(s.qtdPeca * parseBRL(s.valorPeca))} — Garantia: ${s.garantiaDias ?? 90} dias`;
+      }).join("\n");
       const linhas = [
-        `*${state.config.oficinaNome || "NEXUS OFICINA"} — Orçamento*`,
-        `Cliente: *${orc.cliente || "Cliente"}*`,
-        `Veículo: *${fmtVeiculo(orc)}* | Placa: *${(orc.placa || "-").toUpperCase()}* | KM: *${orc.km || "-"}*`,
-        "",
-        "*Serviços e Peças:*",
-        itensTxt,
+        `*${state.config.oficinaNome || "NEXUS OFICINA"} — ORÇAMENTO*`,
+        `Cliente: *${o.cliente}*`,
+        `Veículo: *${fmtVeiculo(o)}* | Placa: *${o.placa}*`,
+        itens ? `\n*Itens:*\n${itens}` : "",
         `Mão de Obra: *${fmtBRL(totais.mo)}*`,
         `*Total Estimado: ${fmtBRL(totais.total)}*`
       ];
-      if (orc.obsMecanico) {
-        linhas.push("", `*Aviso do Mecânico:* ${orc.obsMecanico}`);
+      if (o.obsMecanico) {
+        linhas.push(`\n*Aviso do Mecânico:* ${o.obsMecanico}`);
       }
-      dispararWhatsApp(orc.whatsapp, linhas.join("\n"));
+      dispararWhatsApp(o.whatsapp, linhas.filter(Boolean).join("\n"));
     }
 
-    function abrirModalBaixa(idx) {
-      const itemBruto = state.patio[idx];
-      if (!itemBruto) return;
-      const item = enriquecerDadosComCadastroCliente(itemBruto);
-      state.patio[idx] = { ...itemBruto, ...item };
-      baixaCtx = idx;
-      const totais = calcTotais(item);
-      const ativos = state.pagamentos.filter(p => p.ativo);
-      const listaPgto = ativos.length ? ativos : state.pagamentos;
-
-      document.getElementById("modal-info").innerHTML =
-        `Cliente: <b>${escapeHtml(item.cliente || "Cliente")}</b><br/>` +
-        `Veículo: <b>${escapeHtml(fmtVeiculo(item))}</b> (${escapeHtml((item.placa || "-").toUpperCase())})<br/>` +
-        `Total: <b style="color:var(--primary);">${fmtBRL(totais.total)}</b>`;
-
-      document.getElementById("modal-pagamento").innerHTML =
-        listaPgto.map(p => `<option value="${escapeHtml(p.nome)}">${escapeHtml(p.nome)}</option>`).join("");
-
-      document.getElementById("modal-baixa").classList.add("open");
+    function imprimirOrcamento(idx) {
+      const oBruto = state.orcamentos[idx];
+      if (!oBruto) return;
+      const o = normalizarOrcamentoRegistro(oBruto);
+      const totais = calcTotais(o);
+      gerarHtmlImpressao("ORÇAMENTO DE SERVIÇOS", o, totais, "Aguardando aprovação");
+      window.print();
     }
 
-    function fecharModalBaixa() {
-      baixaCtx = null;
-      document.getElementById("modal-baixa").classList.remove("open");
-    }
-
-    function criarOsTeste() {
-      const agora = new Date();
-      const itensTeste = [
-        {
-          id: "item_teste_1",
-          nome: "Troca de Óleo e Filtro",
-          qtdPeca: 1,
-          valorPeca: 165,
-          garantiaDias: 90,
-          dataBaseGarantiaISO: hojeISO(),
-          oleoTipo: "5W30",
-          oleoMarca: "MOBIL",
-          detalhes: "Sintético"
-        }
-      ];
-      const osTeste = sincronizarCamposItensNoVeiculo({
-        id: "OS_TESTE_" + Date.now(),
-        _patioDocId: "OS_TESTE_" + Date.now(),
-        cliente: "Cliente Teste",
-        whatsapp: "(19) 99999-9999",
-        modelo: "Renault Clio 1.0 16V",
-        ano: "2016",
-        placa: "ABC1D23",
-        km: "85400",
-        obsMecanico: "Verificar pastilhas de freio dianteiras na próxima revisão.",
-        maoDeObraGeral: 90,
-        servicosAtuais: itensTeste,
-        itens: itensTeste.map(i => ({ ...i })),
-        total: 255,
-        dataEntrada: agora.toLocaleDateString("pt-BR"),
-        horaEntrada: agora.toLocaleTimeString("pt-BR"),
-        status: "NO_PATIO"
+    function upsertCliente(dados) {
+      const placa = (dados.placa || "").trim().toUpperCase();
+      const nome = (dados.cliente || "").trim();
+      if (!nome && !placa) return;
+      const idx = state.clientes.findIndex(c => (placa && (c.placa || "").toUpperCase() === placa) || ((c.cliente || "").toLowerCase() === nome.toLowerCase()));
+      const anterior = idx >= 0 ? state.clientes[idx] : {};
+      const reg = normalizarClienteCadastro({
+        ...anterior,
+        id: anterior.id || ("CLI_" + Date.now()),
+        cliente: nome || anterior.cliente || "-",
+        whatsapp: dados.whatsapp || anterior.whatsapp || "-",
+        cpf: dados.cpf || anterior.cpf || "-",
+        email: dados.email || anterior.email || "-",
+        endereco: dados.endereco || anterior.endereco || "-",
+        modelo: dados.modelo || anterior.modelo || "-",
+        ano: dados.ano || anterior.ano || "",
+        cor: dados.cor || anterior.cor || "-",
+        placa: placa || anterior.placa || "-",
+        km: dados.km || anterior.km || "-",
+        obs: dados.obs || anterior.obs || ""
       });
-      state.patio.unshift(osTeste);
-      upsertCliente(osTeste);
-      registrarMonitoramentoPreventivo(osTeste);
-      sincronizarPassagemHistorico(osTeste, "OS de Teste no Pátio");
+      if (idx >= 0) state.clientes[idx] = reg;
+      else state.clientes.unshift(reg);
+    }
+
+    function limparFormCliente() {
+      ["cad-cliente", "cad-wa", "cad-cpf", "cad-email", "cad-endereco", "cad-modelo", "cad-placa", "cad-ano", "cad-cor", "cad-km", "cad-obs"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+      });
+    }
+
+    function salvarClienteManual() {
+      const cliente = document.getElementById("cad-cliente").value.trim();
+      const modelo = document.getElementById("cad-modelo").value.trim();
+      const placa = document.getElementById("cad-placa").value.trim().toUpperCase();
+      if (!cliente || !modelo || !placa) return alert("Preencha Nome do Cliente, Veículo/Modelo e Placa.");
+      upsertCliente({
+        cliente,
+        whatsapp: document.getElementById("cad-wa").value.trim(),
+        cpf: document.getElementById("cad-cpf").value.trim(),
+        email: document.getElementById("cad-email").value.trim(),
+        endereco: document.getElementById("cad-endereco").value.trim(),
+        modelo,
+        ano: document.getElementById("cad-ano").value.trim(),
+        cor: document.getElementById("cad-cor").value.trim(),
+        placa,
+        km: document.getElementById("cad-km").value.trim(),
+        obs: document.getElementById("cad-obs").value.trim()
+      });
       saveState();
-      renderizarPatio();
-      renderizarMonitoramentoPreventivas();
-      renderizarHistorico();
-      renderizarFinanceiro();
-      navegar("patio");
-    }
-
-    function gerarPdfComprovanteBlob(reg) {
-      const jsPDFRef = window.jspdf && window.jspdf.jsPDF;
-      if (!jsPDFRef) return null;
-
-      const doc = new jsPDFRef({ unit: "mm", format: "a4" });
-      const margem = 14;
-      let y = 16;
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(15);
-      doc.text(String(state.config.oficinaNome || "NEXUS OFICINA"), margem, y);
-      y += 6;
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
-      if (state.config.oficinaFone) {
-        doc.text(`Telefone/WhatsApp: ${state.config.oficinaFone}`, margem, y);
-        y += 5;
-      }
-      if (state.config.oficinaEndereco) {
-        doc.text(`Endereço: ${state.config.oficinaEndereco}`, margem, y);
-        y += 5;
-      }
-
-      doc.setDrawColor(180);
-      doc.line(margem, y, 210 - margem, y);
-      y += 7;
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(12);
-      doc.text("COMPROVANTE DE SERVIÇO E SAÍDA DO VEÍCULO", margem, y);
-      y += 7;
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.text(`Cliente: ${reg.cliente || "Cliente"}   |   WhatsApp: ${reg.whatsapp || "-"}`, margem, y);
-      y += 5.5;
-      doc.text(`Veículo: ${fmtVeiculo(reg)}   |   Placa: ${(reg.placa || "-").toUpperCase()}   |   KM: ${reg.km || "-"}`, margem, y);
-      y += 5.5;
-      doc.text(`Entrada: ${reg.dataEntrada || "-"} ${reg.horaEntrada || ""}   |   Saída: ${reg.dataConclusao || "-"} ${reg.horaBaixa || ""}`, margem, y);
-      y += 5.5;
-      doc.text(`Forma de Pagamento: ${reg.formaPagamento || "-"}`, margem, y);
-      y += 7;
-
-      const totais = calcTotais(reg);
-      const itens = obterItensDoVeiculoPatio(reg);
-      doc.setFont("helvetica", "bold");
-      doc.text("Serviços e Peças:", margem, y);
-      y += 5.5;
-      doc.setFont("helvetica", "normal");
-
-      if (itens.length) {
-        for (const s of itens) {
-          const qtd = Math.max(1, parseInt(s.qtdPeca || 1, 10) || 1);
-          const sub = qtd * parseBRL(s.valorPeca);
-          const oleoTxt = formatarResumoOleo(s);
-          const garInfo = avaliarGarantiaItem(s, reg);
-          const linha = `• ${s.nome}${oleoTxt ? ` [${oleoTxt}]` : ""} (${qtd}x) - ${fmtBRL(sub)}${garInfo.diasGarantia > 0 ? ` | Garantia: ${garInfo.diasGarantia}d (até ${fmtDataISO(garInfo.validadeISO)})` : ""}${s.detalhes ? ` [${s.detalhes}]` : ""}`;
-          const quebras = doc.splitTextToSize(linha, 210 - margem * 2);
-          doc.text(quebras, margem, y);
-          y += quebras.length * 5;
-          if (y > 268) {
-            doc.addPage();
-            y = 16;
-          }
-        }
-      } else {
-        doc.text("• Serviços gerais da OS", margem, y);
-        y += 5.5;
-      }
-
-      y += 2;
-      doc.text(`Peças/Itens: ${fmtBRL(totais.somaPecas)}   |   Mão de Obra: ${fmtBRL(totais.mo)}`, margem, y);
-      y += 6;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(11.5);
-      doc.text(`VALOR TOTAL: ${fmtBRL(totais.total)}`, margem, y);
-      y += 7;
-
-      if (reg.obsMecanico) {
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(10);
-        doc.text("Observação do Mecânico (Aviso ao Cliente):", margem, y);
-        y += 5;
-        doc.setFont("helvetica", "normal");
-        const obsLines = doc.splitTextToSize(String(reg.obsMecanico), 210 - margem * 2);
-        doc.text(obsLines, margem, y);
-        y += obsLines.length * 5 + 3;
-      }
-
-      const prevs = Array.isArray(reg.preventivasSnapshot) ? reg.preventivasSnapshot : [];
-      if (prevs.length) {
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(10);
-        doc.text("Próximas Preventivas (KM e Prazo):", margem, y);
-        y += 5;
-        doc.setFont("helvetica", "normal");
-        for (const pv of prevs) {
-          const pTxt = `• ${pv.servico}: ${pv.proximoKm ? Number(pv.proximoKm).toLocaleString("pt-BR") + " km" : "-"}${pv.proximaDataISO ? " ou " + fmtDataISO(pv.proximaDataISO) : ""}`;
-          doc.text(pTxt, margem, y);
-          y += 5;
-        }
-      }
-
-      return doc.output("blob");
-    }
-
-    async function salvarPdfNaPastaSaidas(blob, nomeArquivo) {
-      if (!blob) return { salvoNaPasta: false };
-      const dirHandle = await obterPastaSaidasHandleSilencioso();
-      if (dirHandle) {
-        try {
-          const fileHandle = await dirHandle.getFileHandle(nomeArquivo, { create: true });
-          const writable = await fileHandle.createWritable();
-          await writable.write(blob);
-          await writable.close();
-          return { salvoNaPasta: true, nomeArquivo };
-        } catch (err) {
-          console.warn("Falha ao gravar direto na pasta SAIDAS:", err);
-        }
-      }
-      return { salvoNaPasta: false, nomeArquivo };
-    }
-
-    function dispararWhatsApp(telefone, mensagem) {
-      const digitos = String(telefone || "").replace(/\D/g, "");
-      const numero = digitos.length >= 10
-        ? (digitos.startsWith("55") ? digitos : "55" + digitos)
-        : "";
-      const url = numero
-        ? `https://wa.me/${numero}?text=${encodeURIComponent(mensagem)}`
-        : `https://wa.me/?text=${encodeURIComponent(mensagem)}`;
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
-
-    async function confirmarBaixa() {
-      if (baixaCtx === null || !state.patio[baixaCtx]) return;
-      const btnConfirmar = document.getElementById("btn-confirmar-baixa");
-      if (btnConfirmar) btnConfirmar.disabled = true;
-
-      try {
-        const idx = baixaCtx;
-        const item = enriquecerDadosComCadastroCliente(state.patio[idx]);
-        const formaPagamento = document.getElementById("modal-pagamento").value || "PIX";
-        const agora = new Date();
-        const dataConclusao = agora.toLocaleDateString("pt-BR");
-        const horaBaixa = agora.toLocaleTimeString("pt-BR");
-        const totais = calcTotais(item);
-        const itens = obterItensDoVeiculoPatio(item);
-
-        const placaLimpa = (item.placa || "VEICULO").toUpperCase().replace(/[^A-Z0-9]/g, "") || "VEICULO";
-        const dataArquivo = dataConclusao.replace(/\//g, "-");
-        const nomeArquivoPdf = `SAIDA_${placaLimpa}_${dataArquivo}.pdf`;
-
-        const registroConcluido = {
-          ...item,
-          id: item.id || ("OS_" + Date.now()),
-          dataConclusao,
-          horaBaixa,
-          formaPagamento,
-          total: totais.total,
-          servicosAtuais: itens,
-          itens: itens.map(i => ({ ...i })),
-          arquivoPdfSaidas: `${PASTA_SAIDAS_ALVO}\\${nomeArquivoPdf}`,
-          status: "CONCLUIDA"
-        };
-
-        registrarMonitoramentoPreventivo(registroConcluido);
-        sincronizarPassagemHistorico(registroConcluido, "Saída / Baixa Concluída");
-        state.patio.splice(idx, 1);
-        saveState();
-
-        const pdfBlob = gerarPdfComprovanteBlob(registroConcluido);
-        await salvarPdfNaPastaSaidas(pdfBlob, nomeArquivoPdf);
-
-        const itensResumo = itens.length
-          ? itens.map(s => {
-              const qtd = Math.max(1, parseInt(s.qtdPeca || 1, 10) || 1);
-              const oleoTxt = formatarResumoOleo(s);
-              return `• ${s.nome}${oleoTxt ? ` [${oleoTxt}]` : ""} (${qtd}x) - ${fmtBRL(qtd * parseBRL(s.valorPeca))}`;
-            }).join("\n")
-          : "• Serviços concluídos";
-
-        const msgWa = [
-          `*${state.config.oficinaNome || "NEXUS OFICINA"} — Comprovante de Saída*`,
-          `Olá, *${registroConcluido.cliente || "Cliente"}*! O serviço no veículo *${fmtVeiculo(registroConcluido)}* (Placa *${(registroConcluido.placa || "-").toUpperCase()}*) foi concluído.`,
-          "",
-          "*Resumo:*",
-          itensResumo,
-          `Mão de Obra: *${fmtBRL(totais.mo)}*`,
-          `*Total Pago: ${fmtBRL(totais.total)}* (${formaPagamento})`,
-          `Data/Hora da Baixa: ${dataConclusao} às ${horaBaixa}`,
-          registroConcluido.obsMecanico ? `\n*Aviso do Mecânico:* ${registroConcluido.obsMecanico}` : "",
-          `\nComprovante em PDF gerado (${nomeArquivoPdf}).`
-        ].filter(Boolean).join("\n");
-
-        fecharModalBaixa();
-        renderizarPatio();
-        renderizarMonitoramentoPreventivas();
-        renderizarHistorico();
-        renderizarFinanceiro();
-        navegar("historico");
-
-        dispararWhatsApp(registroConcluido.whatsapp, msgWa);
-      } finally {
-        if (btnConfirmar) btnConfirmar.disabled = false;
-      }
+      limparFormCliente();
+      renderizarClientes();
+      preencherClientesSalvosOS();
     }
 
     function renderizarClientes() {
-      const q = (document.getElementById("busca-clientes").value || "").trim().toLowerCase();
-      const box = document.getElementById("lista-clientes");
-      const statusEl = document.getElementById("status-clientes");
-      const filtrados = state.clientes
+      const q = (document.getElementById("busca-clientes")?.value || "").trim().toLowerCase();
+      const lista = state.clientes
         .map((cBruto, idx) => ({ c: normalizarClienteCadastro(cBruto), idx }))
         .filter(({ c }) => {
-          const txt = `${c.cliente || ""} ${c.whatsapp || ""} ${c.cpf || ""} ${c.email || ""} ${c.endereco || ""} ${c.modelo || ""} ${c.ano || ""} ${c.cor || ""} ${c.placa || ""} ${c.km || ""} ${c.obs || ""}`.toLowerCase();
+          const txt = `${c.cliente || ""} ${c.placa || ""} ${c.modelo || ""} ${c.ano || ""} ${c.cpf || ""} ${c.whatsapp || ""} ${c.endereco || ""}`.toLowerCase();
           return !q || txt.includes(q);
         });
 
-      if (statusEl) {
-        statusEl.textContent = `${filtrados.length} de ${state.clientes.length} cadastrado(s)`;
-      }
-
-      if (!filtrados.length) {
-        box.innerHTML = `<div class="empty-state">Nenhum cliente ou veículo encontrado.</div>`;
+      document.getElementById("status-clientes").textContent = `${lista.length} de ${state.clientes.length} cadastrado(s)`;
+      const box = document.getElementById("lista-clientes");
+      if (!lista.length) {
+        box.innerHTML = `<div class="empty-state">Nenhum cliente cadastrado.</div>`;
         return;
       }
-
-      box.innerHTML = filtrados.map(({ c, idx }) => `
+      box.innerHTML = lista.map(({ c, idx }) => `
         <div class="os-card">
           <div style="flex:1;min-width:260px;">
             <div class="os-main-title">
-              <span>${escapeHtml(c.cliente || "-")}</span>
-              ${c.placa && c.placa !== "-" ? `<span class="tag">${escapeHtml(c.placa)}</span>` : ""}
-              ${c.modelo && c.modelo !== "-" ? `<span class="tag green">${escapeHtml(fmtVeiculo(c))}</span>` : ""}
+              <span>${escapeHtml(c.cliente)}</span>
+              <span class="tag">${escapeHtml((c.placa || "-").toUpperCase())}</span>
+              <span class="tag green">${escapeHtml(fmtVeiculo(c))}</span>
             </div>
             <div class="os-detail-grid">
               <div><b>WhatsApp:</b> ${escapeHtml(c.whatsapp || "-")}</div>
@@ -6135,82 +5917,20 @@
             ${c.obs ? `<div class="os-detail-list"><b>Observações:</b> ${escapeHtml(c.obs)}</div>` : ""}
           </div>
           <div class="card-actions">
-            <button type="button" class="btn btn-success" onclick="enviarClienteParaNovaOS(${idx})">Abrir OS</button>
-            <button type="button" class="btn btn-secondary" onclick="abrirTelaEdicao('cliente', ${idx})">Editar</button>
-            <button type="button" class="btn btn-danger" onclick="excluirClienteCadastro(${idx})">Excluir</button>
+            <button type="button" class="btn btn-secondary" onclick="abrirTelaEdicao('cliente', ${idx})">Editar Dados</button>
+            <button type="button" class="btn btn-danger" onclick="excluirCliente(${idx})">Excluir</button>
           </div>
         </div>
       `).join("");
     }
 
-    function enviarClienteParaNovaOS(idx) {
-      const c = state.clientes[idx];
-      if (!c) return;
-      navegar("nova_os");
-      setTimeout(() => {
-        preencherClienteNosCamposOS(c);
-        const sel = document.getElementById("atalho-cliente-os");
-        if (sel) sel.value = String(idx);
-      }, 40);
-    }
-
-    function excluirClienteCadastro(idx) {
-      if (!confirm("Excluir este cliente e veículo cadastrado?")) return;
+    function excluirCliente(idx) {
+      if (!confirm("Remover este cadastro de cliente e veículo?")) return;
       state.clientes.splice(idx, 1);
       saveState();
       renderizarClientes();
       renderizarEditarDados();
       preencherClientesSalvosOS();
-    }
-
-    function limparFormCliente() {
-      ["cad-cliente", "cad-wa", "cad-cpf", "cad-email", "cad-endereco", "cad-modelo", "cad-placa", "cad-ano", "cad-cor", "cad-km", "cad-obs"]
-        .forEach(id => {
-          const el = document.getElementById(id);
-          if (el) el.value = "";
-        });
-    }
-
-    function salvarClienteManual() {
-      const cliente = document.getElementById("cad-cliente").value.trim();
-      const modelo = document.getElementById("cad-modelo").value.trim();
-      const placa = document.getElementById("cad-placa").value.trim().toUpperCase();
-      if (!cliente || !modelo || !placa) {
-        return alert("Preencha Nome do Cliente, Veículo / Modelo e Placa.");
-      }
-
-      const registro = normalizarClienteCadastro({
-        cliente,
-        whatsapp: document.getElementById("cad-wa").value.trim() || "-",
-        cpf: document.getElementById("cad-cpf").value.trim() || "-",
-        email: document.getElementById("cad-email").value.trim() || "-",
-        endereco: document.getElementById("cad-endereco").value.trim() || "-",
-        modelo,
-        placa,
-        ano: document.getElementById("cad-ano").value.trim(),
-        cor: document.getElementById("cad-cor").value.trim() || "-",
-        km: document.getElementById("cad-km").value.trim() || "-",
-        obs: document.getElementById("cad-obs").value.trim()
-      });
-
-      const idxExistente = state.clientes.findIndex(c => {
-        const norm = normalizarClienteCadastro(c);
-        return (placa && norm.placa === placa) ||
-          ((norm.cliente || "").toLowerCase() === cliente.toLowerCase() && (norm.modelo || "").toLowerCase() === modelo.toLowerCase());
-      });
-
-      if (idxExistente >= 0) {
-        state.clientes[idxExistente] = { ...state.clientes[idxExistente], ...registro };
-      } else {
-        state.clientes.unshift(registro);
-      }
-
-      saveState();
-      limparFormCliente();
-      renderizarClientes();
-      renderizarEditarDados();
-      preencherClientesSalvosOS();
-      alert("Cliente e veículo salvos com sucesso!");
     }
 
     function abrirSubmenuConfig(sub) {
@@ -6222,44 +5942,40 @@
       document.getElementById("cfg-nome").value = state.config.oficinaNome || "";
       document.getElementById("cfg-fone").value = state.config.oficinaFone || "";
       document.getElementById("cfg-endereco").value = state.config.oficinaEndereco || "";
-      const img = document.getElementById("cfg-logo-preview");
-      const st = document.getElementById("cfg-logo-status");
+
+      const prev = document.getElementById("cfg-logo-preview");
+      const status = document.getElementById("cfg-logo-status");
       if (state.config.logoDataUrl) {
-        img.src = state.config.logoDataUrl;
-        img.style.display = "block";
-        st.textContent = "Logo carregada do aparelho.";
+        prev.src = state.config.logoDataUrl;
+        prev.style.display = "block";
+        status.textContent = "Logo carregada no sistema.";
       } else {
-        img.src = "";
-        img.style.display = "none";
-        st.textContent = "Nenhuma logo enviada.";
+        prev.src = "";
+        prev.style.display = "none";
+        status.textContent = "Nenhuma logo enviada.";
       }
     }
 
-    function comprimirLogoDataUrl(dataUrl, maxSize = 220) {
+    function comprimirLogoDataUrl(dataUrl) {
       return new Promise((resolve) => {
-        if (!dataUrl || typeof dataUrl !== "string") return resolve("");
+        if (!dataUrl || !String(dataUrl).startsWith("data:image/")) return resolve(dataUrl || "");
         const img = new Image();
         img.onload = () => {
           try {
-            let w = img.width || maxSize;
-            let h = img.height || maxSize;
-            if (w > maxSize || h > maxSize) {
-              if (w >= h) {
-                h = Math.round((h * maxSize) / w);
-                w = maxSize;
-              } else {
-                w = Math.round((w * maxSize) / h);
-                h = maxSize;
-              }
+            const maxDim = 256;
+            let w = img.width || maxDim;
+            let h = img.height || maxDim;
+            if (w > maxDim || h > maxDim) {
+              const ratio = Math.min(maxDim / w, maxDim / h);
+              w = Math.round(w * ratio);
+              h = Math.round(h * ratio);
             }
             const canvas = document.createElement("canvas");
             canvas.width = w;
             canvas.height = h;
             const ctx = canvas.getContext("2d");
-            ctx.clearRect(0, 0, w, h);
             ctx.drawImage(img, 0, 0, w, h);
-            const comprimida = canvas.toDataURL("image/png", 0.85);
-            resolve(comprimida.length < dataUrl.length ? comprimida : dataUrl);
+            resolve(canvas.toDataURL("image/png", 0.85));
           } catch {
             resolve(dataUrl);
           }
@@ -6274,10 +5990,9 @@
       if (!file) return;
       const reader = new FileReader();
       reader.onload = async (e) => {
-        const otimizada = await comprimirLogoDataUrl(e.target.result || "");
-        state.config.logoDataUrl = otimizada;
-        preencherConfigForm();
+        state.config.logoDataUrl = await comprimirLogoDataUrl(e.target?.result || "");
         saveState();
+        preencherConfigForm();
       };
       reader.readAsDataURL(file);
     }
@@ -6286,8 +6001,8 @@
       state.config.logoDataUrl = "";
       const fileInput = document.getElementById("cfg-logo-file");
       if (fileInput) fileInput.value = "";
-      preencherConfigForm();
       saveState();
+      preencherConfigForm();
     }
 
     function salvarConfiguracoesOficina() {
@@ -6295,29 +6010,26 @@
       state.config.oficinaFone = document.getElementById("cfg-fone").value.trim();
       state.config.oficinaEndereco = document.getElementById("cfg-endereco").value.trim();
       saveState();
-      alert("Configurações da oficina salvas!");
+      alert("Configurações da oficina salvas.");
     }
 
     function renderizarEditarDados() {
       const box = document.getElementById("lista-editar-dados");
       if (!box) return;
       if (!state.clientes.length) {
-        box.innerHTML = `<div class="empty-state">Nenhum cliente cadastrado ainda.</div>`;
+        box.innerHTML = `<div class="empty-state">Nenhum cliente/veículo cadastrado.</div>`;
         return;
       }
       box.innerHTML = state.clientes.map((cBruto, idx) => {
         const c = normalizarClienteCadastro(cBruto);
         return `
-          <div class="os-card" style="padding:14px 18px;margin-bottom:10px;">
+          <div class="os-card">
             <div>
-              <div class="os-main-title">
-                <span>${escapeHtml(c.cliente || "-")}</span>
-                ${c.placa && c.placa !== "-" ? `<span class="tag">${escapeHtml(c.placa)}</span>` : ""}
-              </div>
+              <div class="os-main-title">${escapeHtml(c.cliente)} <span class="tag">${escapeHtml((c.placa || "-").toUpperCase())}</span></div>
               <div class="os-meta">Veículo: <b>${escapeHtml(fmtVeiculo(c))}</b> • WhatsApp: <b>${escapeHtml(c.whatsapp || "-")}</b> • KM: <b>${escapeHtml(c.km || "-")}</b></div>
             </div>
             <div class="card-actions">
-              <button type="button" class="btn btn-secondary" onclick="abrirTelaEdicao('cliente', ${idx})">Editar Dados</button>
+              <button type="button" class="btn" onclick="abrirTelaEdicao('cliente', ${idx})">Editar Dados</button>
             </div>
           </div>
         `;
@@ -6328,45 +6040,34 @@
       novoServicoPrecisaPreventiva = !novoServicoPrecisaPreventiva;
       const btn = document.getElementById("btn-marcar-preventiva-novo");
       if (!btn) return;
-      btn.setAttribute("aria-pressed", String(novoServicoPrecisaPreventiva));
-      if (novoServicoPrecisaPreventiva) {
-        btn.classList.remove("btn-secondary");
-        btn.classList.add("btn-success");
-        btn.textContent = "☑ Precisa de Preventiva";
-      } else {
-        btn.classList.remove("btn-success");
-        btn.classList.add("btn-secondary");
-        btn.textContent = "☐ Precisa de Preventiva";
-      }
+      btn.setAttribute("aria-pressed", novoServicoPrecisaPreventiva ? "true" : "false");
+      btn.className = novoServicoPrecisaPreventiva ? "btn btn-success" : "btn btn-secondary";
+      btn.textContent = novoServicoPrecisaPreventiva ? "☑ Precisa de Preventiva" : "☐ Precisa de Preventiva";
     }
 
     function salvarNovoServico() {
-      const nome = document.getElementById("input-nome-servico").value.trim();
+      const inp = document.getElementById("input-nome-servico");
+      const nome = inp.value.trim();
       if (!nome) return alert("Digite o nome do serviço.");
+
+      const precisaPrev = Boolean(novoServicoPrecisaPreventiva);
       state.servicos.unshift({
         nome,
-        preventiva: novoServicoPrecisaPreventiva,
-        intervaloKm: novoServicoPrecisaPreventiva ? 10000 : 0,
-        intervaloDias: novoServicoPrecisaPreventiva ? 180 : 0
+        preventiva: precisaPrev,
+        intervaloKm: precisaPrev ? 10000 : 0,
+        intervaloDias: precisaPrev ? 180 : 0
       });
-      document.getElementById("input-nome-servico").value = "";
+      saveState();
+
+      inp.value = "";
       novoServicoPrecisaPreventiva = false;
       const btn = document.getElementById("btn-marcar-preventiva-novo");
       if (btn) {
         btn.setAttribute("aria-pressed", "false");
-        btn.classList.remove("btn-success");
-        btn.classList.add("btn-secondary");
+        btn.className = "btn btn-secondary";
         btn.textContent = "☐ Precisa de Preventiva";
       }
-      saveState();
-      renderizarServicos();
-      renderizarPreventivas();
-    }
 
-    function excluirServicoCad(idx) {
-      if (!confirm("Excluir este serviço?")) return;
-      state.servicos.splice(idx, 1);
-      saveState();
       renderizarServicos();
       renderizarPreventivas();
     }
@@ -6375,57 +6076,65 @@
       const box = document.getElementById("lista-servicos-cad");
       if (!box) return;
       if (!state.servicos.length) {
-        box.innerHTML = `<div class="empty-state">Nenhum serviço cadastrado ainda.</div>`;
+        box.innerHTML = `<div class="empty-state">Nenhum serviço cadastrado.</div>`;
         return;
       }
       box.innerHTML = state.servicos.map((s, idx) => `
-        <div class="os-card" style="padding:14px 18px;margin-bottom:10px;">
+        <div class="os-card">
           <div>
             <div class="os-main-title">
               <span>${escapeHtml(s.nome)}</span>
-              ${s.preventiva
-                ? `<span class="tag green">Precisa de Preventiva (${Number(s.intervaloKm || 0).toLocaleString("pt-BR")} km • ${Number(s.intervaloDias || 0)} dias)</span>`
-                : `<span class="tag">Sem Preventiva</span>`}
+              ${s.preventiva ? `<span class="tag green">Precisa de Preventiva</span>` : ""}
             </div>
+            <div class="os-meta">Cadastro sem preço fixo (valor informado na hora da OS).</div>
           </div>
           <div class="card-actions">
             <button type="button" class="btn btn-secondary" onclick="abrirTelaEdicao('servico', ${idx})">Editar Dados</button>
-            <button type="button" class="btn btn-danger" onclick="excluirServicoCad(${idx})">Excluir</button>
+            <button type="button" class="btn btn-danger" onclick="excluirServico(${idx})">Excluir</button>
           </div>
         </div>
       `).join("");
+    }
+
+    function excluirServico(idx) {
+      if (!confirm("Remover este serviço?")) return;
+      state.servicos.splice(idx, 1);
+      saveState();
+      renderizarServicos();
+      renderizarPreventivas();
     }
 
     function renderizarPreventivas() {
       const box = document.getElementById("lista-preventivas");
       if (!box) return;
       if (!state.servicos.length) {
-        box.innerHTML = `<div class="empty-state">Cadastre um serviço na aba <b>Serviços</b> primeiro.</div>`;
+        box.innerHTML = `<div class="empty-state">Cadastre serviços primeiro na aba <b>Serviços</b>.</div>`;
         return;
       }
       box.innerHTML = state.servicos.map((s, idx) => `
-        <div class="os-card" style="padding:14px 18px;margin-bottom:10px;">
+        <div class="os-card">
           <div>
             <div class="os-main-title">
               <span>${escapeHtml(s.nome)}</span>
-              <span class="${s.preventiva ? "tag green" : "tag"}">${s.preventiva ? "Preventiva Ativa" : "Sem Preventiva"}</span>
+              <span class="${s.preventiva ? "tag green" : "tag"}">${s.preventiva ? "Precisa de Preventiva" : "Sem Preventiva"}</span>
             </div>
             <div class="os-meta">
-              Intervalo: <b>${Number(s.intervaloKm || 0).toLocaleString("pt-BR")} km</b> e <b>${Number(s.intervaloDias || 0)} dias</b>
+              ${s.preventiva ? `Intervalo: <b>${Number(s.intervaloKm || 0).toLocaleString("pt-BR")} KMs</b> ou <b>${Number(s.intervaloDias || 0)} Dias</b>.` : "Clique em <b>Editar Dados</b> para ativar e configurar KMs e Dias."}
             </div>
           </div>
           <div class="card-actions">
-            <button type="button" class="btn btn-secondary" onclick="abrirTelaEdicao('preventiva', ${idx})">Editar Preventiva</button>
+            <button type="button" class="btn" onclick="abrirTelaEdicao('preventiva', ${idx})">Editar Dados</button>
           </div>
         </div>
       `).join("");
     }
 
     function adicionarFormaPagamento() {
-      const nome = document.getElementById("nova-forma-pagamento").value.trim();
+      const inp = document.getElementById("nova-forma-pagamento");
+      const nome = inp.value.trim();
       if (!nome) return alert("Digite o nome da forma de pagamento.");
       state.pagamentos.push({ nome, ativo: true });
-      document.getElementById("nova-forma-pagamento").value = "";
+      inp.value = "";
       saveState();
       renderizarPagamentos();
     }
@@ -6438,7 +6147,7 @@
     }
 
     function excluirPagamento(idx) {
-      if (!confirm("Excluir esta forma de pagamento?")) return;
+      if (!confirm("Remover esta forma de pagamento?")) return;
       state.pagamentos.splice(idx, 1);
       saveState();
       renderizarPagamentos();
@@ -6448,10 +6157,12 @@
       const box = document.getElementById("lista-pagamentos");
       if (!box) return;
       box.innerHTML = state.pagamentos.map((p, idx) => `
-        <div class="os-card" style="padding:14px 18px;margin-bottom:10px;">
-          <div class="os-main-title">
-            <span>${escapeHtml(p.nome)}</span>
-            <span class="${p.ativo ? "tag green" : "tag"}">${p.ativo ? "Ativa" : "Desativada"}</span>
+        <div class="os-card">
+          <div>
+            <div class="os-main-title">
+              <span>${escapeHtml(p.nome)}</span>
+              <span class="${p.ativo ? "tag green" : "tag"}">${p.ativo ? "Ativo" : "Desativado"}</span>
+            </div>
           </div>
           <div class="card-actions">
             <button type="button" class="btn ${p.ativo ? "btn-secondary" : "btn-success"}" onclick="alternarPagamento(${idx})">
@@ -6463,28 +6174,346 @@
       `).join("");
     }
 
-    async function resetarTodosDados() {
-      if (!confirm("Tem certeza que deseja apagar TODOS os dados salvos desta oficina?")) return;
-      const nomeOficina = window.sessaoOficina.nomeOficina || "NEXUS OFICINA";
-      state = defaultState(nomeOficina);
+    function resetarTodosDados() {
+      if (!confirm("Tem certeza que deseja resetar TODOS os dados da oficina atual?")) return;
+      const nomeAtual = window.sessaoOficina.nomeOficina || "NEXUS OFICINA";
+      state = defaultState(nomeAtual);
       servicosTemp = [];
-      const idOficina = window.sessaoOficina.idOficina;
-      if (idOficina) {
-        try {
-          localStorage.setItem(obterChaveStorageOficina(idOficina), JSON.stringify(state));
-        } catch {}
-      }
-      aplicarIdentidadeVisual();
-      await atualizarPainel(false);
-      if (idOficina && window.sessaoOficina.ativa) {
-        await salvarEstadoNaNuvem(JSON.parse(JSON.stringify(state)));
-      }
-      alert("Todos os dados da oficina foram resetados.");
+      saveState();
+      navegar("patio");
     }
 
-    aplicarIdentidadeVisual();
-    atualizarPainel(false);
-    checarAtualizacaoVersao();
+    function dispararWhatsApp(numero, mensagem) {
+      const digits = String(numero || "").replace(/\D/g, "");
+      if (!digits) {
+        alert("WhatsApp do cliente não informado.");
+        return;
+      }
+      const fone = digits.startsWith("55") ? digits : "55" + digits;
+      window.open(`https://wa.me/${fone}?text=${encodeURIComponent(mensagem)}`, "_blank", "noopener");
+    }
+
+    function enviarWhatsAppPatio(idx) {
+      const itemBruto = state.patio[idx];
+      if (!itemBruto) return;
+      const item = enriquecerDadosComCadastroCliente(itemBruto);
+      const t = calcTotais(item);
+      const itens = obterItensDoVeiculoPatio(item);
+      const itensTxt = itens.map(s => {
+        const oleoTxt = formatarResumoOleo(s);
+        return `• ${s.nome}${oleoTxt ? ` [${oleoTxt}]` : ""} (${s.qtdPeca}x): ${fmtBRL(s.qtdPeca * parseBRL(s.valorPeca))}`;
+      }).join("\n");
+      const linhas = [
+        `*${state.config.oficinaNome || "NEXUS OFICINA"}*`,
+        `Olá *${item.cliente}*, atualização sobre seu *${fmtVeiculo(item)}* (${item.placa}):`,
+        itensTxt ? `\n*Serviços / Peças:*\n${itensTxt}` : "",
+        `Mão de Obra: *${fmtBRL(t.mo)}*`,
+        `Total parcial: *${fmtBRL(t.total)}*`
+      ];
+      if (item.obsMecanico) {
+        linhas.push(`\n*Aviso do Mecânico:* ${item.obsMecanico}`);
+      }
+      dispararWhatsApp(item.whatsapp, linhas.filter(Boolean).join("\n"));
+    }
+
+    function abrirModalBaixa(idx) {
+      const itemBruto = state.patio[idx];
+      if (!itemBruto) return;
+      const item = enriquecerDadosComCadastroCliente(itemBruto);
+      state.patio[idx] = { ...itemBruto, ...item };
+      const t = calcTotais(item);
+      const ativas = state.pagamentos.filter(p => p.ativo);
+      const listaPgto = ativas.length ? ativas : [{ nome: "PIX" }];
+
+      baixaCtx = { idx, item, totais: t };
+      document.getElementById("modal-info").innerHTML =
+        `<b>${escapeHtml(fmtVeiculo(item))}</b> (${escapeHtml(item.placa || "-")}) — Cliente: <b>${escapeHtml(item.cliente || "-")}</b><br/>Total a receber: <b>${fmtBRL(t.total)}</b>`;
+      document.getElementById("modal-pagamento").innerHTML =
+        listaPgto.map(p => `<option value="${escapeHtml(p.nome)}">${escapeHtml(p.nome)}</option>`).join("");
+      document.getElementById("modal-baixa").classList.add("open");
+    }
+
+    function fecharModalBaixa() {
+      baixaCtx = null;
+      document.getElementById("modal-baixa").classList.remove("open");
+    }
+
+    function gerarDocumentoPDFBytes(tituloDoc, itemBruto, totais, formaPgto, dataHoraStr) {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ unit: "mm", format: "a4" });
+      const item = enriquecerDadosComCadastroCliente(itemBruto);
+      const itens = obterItensDoVeiculoPatio(item);
+      const oficinaNome = state.config.oficinaNome || "NEXUS OFICINA";
+      const oficinaFone = state.config.oficinaFone || "";
+      const oficinaEnd = state.config.oficinaEndereco || "";
+
+      let y = 16;
+      doc.setFillColor(16, 19, 26);
+      doc.rect(12, 10, 186, 26, "F");
+
+      let textStartX = 16;
+      if (state.config.logoDataUrl && state.config.logoDataUrl.startsWith("data:image/")) {
+        try {
+          const fmt = state.config.logoDataUrl.includes("image/png") ? "PNG" : "JPEG";
+          doc.addImage(state.config.logoDataUrl, fmt, 15, 13, 20, 20);
+          textStartX = 39;
+        } catch {}
+      }
+
+      doc.setTextColor(255, 255, 255);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(14);
+      doc.text(oficinaNome.toUpperCase(), textStartX, 19);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.5);
+      const subOficina = [oficinaFone ? `Tel/WhatsApp: ${oficinaFone}` : "", oficinaEnd].filter(Boolean).join(" | ");
+      if (subOficina) doc.text(subOficina.slice(0, 82), textStartX, 25);
+      doc.text(`${tituloDoc} • Emissão: ${dataHoraStr}`, textStartX, 31);
+
+      y = 44;
+      doc.setTextColor(20, 20, 20);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11);
+      doc.text("DADOS DO CLIENTE E VEÍCULO", 14, y);
+      y += 6;
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.text(`Cliente: ${item.cliente || "-"}   |   WhatsApp: ${item.whatsapp || "-"}`, 14, y);
+      y += 5.5;
+      doc.text(`Veículo: ${fmtVeiculo(item)}   |   Placa: ${(item.placa || "-").toUpperCase()}   |   KM: ${item.km || "-"}`, 14, y);
+      y += 5.5;
+      doc.text(`Entrada: ${item.dataEntrada || "-"} ${item.horaEntrada || ""}   |   Pagamento: ${formaPgto}`, 14, y);
+      y += 8;
+
+      if (item.obsMecanico) {
+        doc.setFont("helvetica", "bold");
+        doc.text("AVISO / OBSERVAÇÃO DO MECÂNICO AO CLIENTE:", 14, y);
+        y += 5;
+        doc.setFont("helvetica", "normal");
+        const obsLines = doc.splitTextToSize(String(item.obsMecanico), 180);
+        doc.text(obsLines, 14, y);
+        y += obsLines.length * 5 + 4;
+      }
+
+      doc.setFont("helvetica", "bold");
+      doc.text("SERVIÇOS E PEÇAS REALIZADOS", 14, y);
+      y += 6;
+
+      doc.setFillColor(240, 242, 245);
+      doc.rect(14, y - 4, 182, 7, "F");
+      doc.setFontSize(9.5);
+      doc.text("Descrição / Garantia", 16, y);
+      doc.text("Qtd", 136, y);
+      doc.text("Unitário", 150, y);
+      doc.text("Subtotal", 174, y);
+      y += 6;
+
+      doc.setFont("helvetica", "normal");
+      if (!itens.length) {
+        doc.text("Serviços gerais conforme ordem de serviço.", 16, y);
+        y += 6;
+      } else {
+        for (const s of itens) {
+          const qtd = Math.max(1, parseInt(s.qtdPeca || 1, 10) || 1);
+          const unit = parseBRL(s.valorPeca);
+          const sub = qtd * unit;
+          const diasGar = Math.max(0, parseInt(s.garantiaDias ?? 90, 10) || 0);
+          const oleoTxt = formatarResumoOleo(s);
+          const descLinha = `${s.nome || "Item"}${oleoTxt ? ` [${oleoTxt}]` : ""}${diasGar > 0 ? ` (Garantia: ${diasGar} dias)` : ""}${s.detalhes ? ` - ${s.detalhes}` : ""}`;
+          const linhasDesc = doc.splitTextToSize(descLinha, 116);
+          if (y > 265) {
+            doc.addPage();
+            y = 20;
+          }
+          doc.text(linhasDesc, 16, y);
+          doc.text(String(qtd), 136, y);
+          doc.text(fmtBRL(unit), 150, y);
+          doc.text(fmtBRL(sub), 174, y);
+          y += Math.max(6, linhasDesc.length * 4.8 + 1.5);
+        }
+      }
+
+      y += 4;
+      doc.line(14, y, 196, y);
+      y += 7;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10.5);
+      doc.text(`Total Peças / Itens: ${fmtBRL(totais.somaPecas)}`, 14, y);
+      y += 5.5;
+      doc.text(`Mão de Obra: ${fmtBRL(totais.mo)}`, 14, y);
+      y += 7;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.text(`TOTAL PAGO (${formaPgto}): ${fmtBRL(totais.total)}`, 14, y);
+
+      const arrayBuffer = doc.output("arraybuffer");
+      return { bytes: new Uint8Array(arrayBuffer), doc };
+    }
+
+    async function salvarPdfNaPastaSaidas(nomeArquivo, pdfBytes, docJsPdf) {
+      const dirHandle = await obterPastaSaidasHandleSilencioso();
+      if (dirHandle) {
+        try {
+          const fileHandle = await dirHandle.getFileHandle(nomeArquivo, { create: true });
+          const writable = await fileHandle.createWritable();
+          await writable.write(pdfBytes);
+          await writable.close();
+          return { modo: "pasta", caminho: `${PASTA_SAIDAS_ALVO}\\${nomeArquivo}` };
+        } catch (err) {
+          console.warn("Falha ao gravar na pasta configurada, fazendo download:", err);
+        }
+      }
+
+      docJsPdf.save(nomeArquivo);
+      return { modo: "download", caminho: nomeArquivo };
+    }
+
+    async function confirmarBaixa() {
+      if (!baixaCtx) return;
+      const btn = document.getElementById("btn-confirmar-baixa");
+      btn.disabled = true;
+      btn.textContent = "Gerando PDF e WhatsApp...";
+
+      try {
+        const { idx, item: itemRaw, totais } = baixaCtx;
+        const item = enriquecerDadosComCadastroCliente(itemRaw);
+        const pgto = document.getElementById("modal-pagamento").value || "PIX";
+        const agora = new Date();
+        const dataConclusao = agora.toLocaleDateString("pt-BR");
+        const horaBaixa = agora.toLocaleTimeString("pt-BR");
+        const dataHoraStr = `${dataConclusao} ${horaBaixa}`;
+        const placaLimpa = (item.placa || "SEM_PLACA").replace(/[^A-Z0-9]/gi, "").toUpperCase();
+        const stamp = `${agora.getFullYear()}${String(agora.getMonth() + 1).padStart(2, "0")}${String(agora.getDate()).padStart(2, "0")}_${String(agora.getHours()).padStart(2, "0")}${String(agora.getMinutes()).padStart(2, "0")}`;
+        const nomeArquivo = `COMPROVANTE_${placaLimpa}_${stamp}.pdf`;
+
+        const { bytes, doc } = gerarDocumentoPDFBytes("COMPROVANTE DE SAÍDA E PAGAMENTO", item, totais, pgto, dataHoraStr);
+        const resPdf = await salvarPdfNaPastaSaidas(nomeArquivo, bytes, doc);
+
+        const dataSaidaISO = hojeISO();
+        const itensConcluidos = obterItensDoVeiculoPatio(item).map((s, i) => ({
+          ...s,
+          id: s.id || `item_${i + 1}`,
+          garantiaDias: Math.max(0, parseInt(s.garantiaDias ?? 90, 10) || 0),
+          dataBaseGarantiaISO: dataSaidaISO
+        }));
+
+        const concluida = {
+          ...item,
+          servicosAtuais: itensConcluidos,
+          itens: itensConcluidos.map(i => ({ ...i })),
+          status: "CONCLUIDA",
+          formaPagamento: pgto,
+          dataConclusao,
+          horaBaixa,
+          total: totais.total,
+          arquivoPdfSaidas: resPdf.caminho
+        };
+
+        sincronizarPassagemHistorico(concluida, "Saída / Baixa Concluída");
+        state.patio.splice(idx, 1);
+        saveState();
+
+        const resumoItens = itensConcluidos
+          .map(s => {
+            const gar = avaliarGarantiaItem(s, concluida);
+            const oleoTxt = formatarResumoOleo(s);
+            return `• ${s.nome}${oleoTxt ? ` [${oleoTxt}]` : ""} (${s.qtdPeca}x): ${fmtBRL(s.qtdPeca * parseBRL(s.valorPeca))}${gar.diasGarantia > 0 ? ` — Garantia: ${gar.diasGarantia} dias (até ${fmtDataISO(gar.validadeISO)})` : ""}`;
+          })
+          .join("\n");
+
+        const preventivasAtivas = state.preventivasMonitoramento.filter(m =>
+          ((item.placa || "").toUpperCase() && (m.placa || "").toUpperCase() === (item.placa || "").toUpperCase())
+        );
+
+        const msgLinhas = [
+          `*${state.config.oficinaNome || "NEXUS OFICINA"} — COMPROVANTE DE SAÍDA*`,
+          `Olá, *${item.cliente}*! O serviço do seu veículo *${fmtVeiculo(item)}* (Placa *${item.placa}*) foi concluído.`,
+          resumoItens ? `\n*Serviços / Peças:*\n${resumoItens}` : "",
+          `Mão de Obra: *${fmtBRL(totais.mo)}*`,
+          `Total Pago: *${fmtBRL(totais.total)}* (${pgto})`,
+          `Comprovante PDF: *${nomeArquivo}*`
+        ];
+
+        if (preventivasAtivas.length) {
+          const prevTxt = preventivasAtivas.map(p => {
+            const pKm = Number(p.proximoKm || 0) > 0 ? `${Number(p.proximoKm).toLocaleString("pt-BR")} km` : "";
+            const pData = p.proximaDataISO ? fmtDataISO(p.proximaDataISO) : "";
+            return `• ${p.servico}: ${[pKm, pData].filter(Boolean).join(" ou ")}`;
+          }).join("\n");
+          msgLinhas.push(`\n*Próxima Preventiva:*\n${prevTxt}`);
+        }
+
+        if (item.obsMecanico) {
+          msgLinhas.push(`\n*Aviso / Observação do Mecânico:* ${item.obsMecanico}`);
+        }
+
+        fecharModalBaixa();
+        renderizarPatio();
+        renderizarHistorico();
+        renderizarFinanceiro();
+        dispararWhatsApp(item.whatsapp, msgLinhas.filter(Boolean).join("\n"));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Confirmar e Comprovante";
+      }
+    }
+
+    function gerarHtmlImpressao(titulo, itemBruto, totais, pgto) {
+      const item = enriquecerDadosComCadastroCliente(itemBruto);
+      const itens = obterItensDoVeiculoPatio(item);
+      const linhas = itens.map(s => {
+        const diasGar = Math.max(0, parseInt(s.garantiaDias ?? 90, 10) || 0);
+        const oleoTxt = formatarResumoOleo(s);
+        return `
+          <tr>
+            <td style="border:1px solid #ccc;padding:7px;">${escapeHtml(s.nome)}${oleoTxt ? ` [${escapeHtml(oleoTxt)}]` : ""}${diasGar > 0 ? ` (Garantia: ${diasGar} dias)` : ""}${s.detalhes ? ` - ${escapeHtml(s.detalhes)}` : ""}</td>
+            <td style="border:1px solid #ccc;padding:7px;text-align:center;">${s.qtdPeca}</td>
+            <td style="border:1px solid #ccc;padding:7px;text-align:right;">${fmtBRL(s.valorPeca)}</td>
+            <td style="border:1px solid #ccc;padding:7px;text-align:right;">${fmtBRL(s.qtdPeca * parseBRL(s.valorPeca))}</td>
+          </tr>
+        `;
+      }).join("");
+      const logoImg = state.config.logoDataUrl
+        ? `<img src="${escapeHtml(state.config.logoDataUrl)}" style="width:60px;height:60px;object-fit:contain;margin-right:12px;" />`
+        : "";
+      document.getElementById("print-area").innerHTML = `
+        <div style="display:flex;align-items:center;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:14px;">
+          ${logoImg}
+          <div>
+            <h2 style="margin:0;">${escapeHtml(state.config.oficinaNome || "NEXUS OFICINA")}</h2>
+            <div>${escapeHtml(state.config.oficinaFone || "")} ${state.config.oficinaEndereco ? "• " + escapeHtml(state.config.oficinaEndereco) : ""}</div>
+            <strong>${escapeHtml(titulo)}</strong>
+          </div>
+        </div>
+        <p><b>Cliente:</b> ${escapeHtml(item.cliente)} | <b>WhatsApp:</b> ${escapeHtml(item.whatsapp || "-")}</p>
+        <p><b>Veículo:</b> ${escapeHtml(fmtVeiculo(item))} | <b>Placa:</b> ${escapeHtml(item.placa || "-")} | <b>KM:</b> ${escapeHtml(item.km || "-")}</p>
+        <p><b>Pagamento:</b> ${escapeHtml(pgto)}</p>
+        ${item.obsMecanico ? `<p style="padding:8px;border:1px solid #999;background:#fffbeb;"><b>Aviso do Mecânico ao Cliente:</b> ${escapeHtml(item.obsMecanico)}</p>` : ""}
+        <table style="width:100%;border-collapse:collapse;margin:14px 0;">
+          <thead>
+            <tr>
+              <th style="border:1px solid #ccc;padding:7px;text-align:left;">Descrição</th>
+              <th style="border:1px solid #ccc;padding:7px;">Qtd</th>
+              <th style="border:1px solid #ccc;padding:7px;text-align:right;">Unitário</th>
+              <th style="border:1px solid #ccc;padding:7px;text-align:right;">Subtotal</th>
+            </tr>
+          </thead>
+          <tbody>${linhas || `<tr><td colspan="4" style="border:1px solid #ccc;padding:7px;">Serviços gerais</td></tr>`}</tbody>
+        </table>
+        <p><b>Peças / Itens:</b> ${fmtBRL(totais.somaPecas)}</p>
+        <p><b>Mão de Obra:</b> ${fmtBRL(totais.mo)}</p>
+        <h3>Total: ${fmtBRL(totais.total)}</h3>
+      `;
+    }
+
+    (async () => {
+      aplicarIdentidadeVisual();
+      await atualizarPainel(false);
+      checarAtualizacaoVersao();
+      setInterval(checarAtualizacaoVersao, 60000);
+    })();
   </script>
 </body>
 </html>
