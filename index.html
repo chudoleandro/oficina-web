@@ -1860,7 +1860,7 @@
             <span id="status-preventivas-monitor" class="os-meta">0 veículo(s) em monitoramento</span>
           </div>
           <p class="os-meta" style="margin-bottom:14px;">
-            Quando o mecânico dá entrada em um veículo com serviço que tenha preventiva, ele entra automaticamente aqui com o controle em <b>KM</b> e em <b>Dias</b>.
+            Quando o mecânico dá entrada em um veículo com serviço que tenha preventiva, ele entra automaticamente aqui com o controle em <b>KM</b> e em <b>Dias</b>. Use os botões em cada card para avisar no <b>WhatsApp</b>, <b>Atualizar Preventiva</b> ou <b>Enviar para o Pátio</b>.
           </p>
           <div class="toolbar">
             <input type="text" id="busca-preventivas" placeholder="Buscar por placa, veículo, cliente ou serviço preventivo..." oninput="renderizarMonitoramentoPreventivas()" style="width:360px;max-width:100%;" />
@@ -2166,6 +2166,51 @@
     </main>
   </div>
 
+  <!-- MODAL ATUALIZAR PREVENTIVA -->
+  <div id="modal-atualizar-preventiva" class="modal-backdrop">
+    <div class="modal-card" style="max-width:560px;">
+      <h3>Atualizar Preventiva do Veículo</h3>
+      <p id="prev-modal-sub" class="modal-sub">Atualize os dados da preventiva realizada e recalcule automaticamente a próxima preventiva e o veículo.</p>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="prev-edit-km-realizado">KM Atual / Realizado *</label>
+          <input type="number" id="prev-edit-km-realizado" min="0" step="1" placeholder="Ex.: 52000" />
+        </div>
+        <div class="field">
+          <label for="prev-edit-data-realizado">Data da Realização *</label>
+          <input type="date" id="prev-edit-data-realizado" />
+        </div>
+        <div class="field">
+          <label for="prev-edit-int-km">Intervalo Próxima (KM)</label>
+          <input type="number" id="prev-edit-int-km" min="0" step="100" placeholder="Ex.: 10000" />
+        </div>
+        <div class="field">
+          <label for="prev-edit-int-dias">Intervalo Próxima (Dias)</label>
+          <input type="number" id="prev-edit-int-dias" min="0" step="1" placeholder="Ex.: 180" />
+        </div>
+        <div class="field">
+          <label for="prev-edit-oleo-tipo">Tipo / Viscosidade Óleo (Opcional)</label>
+          <input type="text" id="prev-edit-oleo-tipo" placeholder="Ex.: 5W30" />
+        </div>
+        <div class="field">
+          <label for="prev-edit-oleo-marca">Marca Óleo (Opcional)</label>
+          <input type="text" id="prev-edit-oleo-marca" placeholder="Ex.: MOBIL" />
+        </div>
+      </div>
+
+      <div class="field" style="margin-top:12px;">
+        <label for="prev-edit-obs">Observação do Mecânico (Opcional)</label>
+        <textarea id="prev-edit-obs" placeholder="Ex.: Preventiva atualizada na oficina, próximo ciclo calculado automaticamente."></textarea>
+      </div>
+
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary" onclick="fecharModalAtualizarPreventiva()">Cancelar</button>
+        <button type="button" class="btn btn-success" onclick="confirmarAtualizacaoPreventiva()">Salvar e Atualizar Dados</button>
+      </div>
+    </div>
+  </div>
+
   <!-- TELA DE EDIÇÃO DEDICADA (MODAL) -->
   <div id="modal-editar" class="modal-backdrop">
     <div class="modal-card">
@@ -2255,6 +2300,7 @@
     let editOleoTiposTemp = [];
     let editOleoMarcasTemp = [];
     let baixaCtx = null;
+    let prevEditIdx = null;
     let versaoPendenteInfo = null;
     let salvarNuvemTimer = null;
 
@@ -4719,23 +4765,262 @@
       atualizarBadges();
     }
 
+    /* ==================== PREVENTIVAS: WHATSAPP, ATUALIZAR E ENVIAR PRO PÁTIO ==================== */
+    function montarMensagemWhatsAppPreventiva(prev) {
+      const oficina = (state.config.nomeOficina || window.sessaoOficina.nomeOficina || "NEXUS OFICINA").toUpperCase();
+      const proxDataBr = prev.proximaDataISO ? dataISOParaBr(prev.proximaDataISO) : "A definir";
+      const proxKmTxt = prev.proximoKm ? `${Number(prev.proximoKm).toLocaleString("pt-BR")} km` : "A definir";
+      const infoOleo = formatarDetalheOleo(prev);
+
+      const linhas = [
+        `🔧 *AVISO DE MANUTENÇÃO PREVENTIVA — ${oficina}*`,
+        "",
+        `Olá *${prev.cliente || "Cliente"}*! Tudo bem?`,
+        `Passando para avisar que o veículo *${prev.modelo || "-"}*${prev.ano ? ` (${prev.ano})` : ""} — Placa *${prev.placa || "-"}* está no momento de realizar a preventiva de *${prev.servico || "Manutenção"}${infoOleo}*.`,
+        "",
+        "📋 *DETALHES DA PREVENTIVA:*",
+        `• *Serviço:* ${prev.servico || "-"}${infoOleo}`,
+        `• *Última realização:* ${prev.dataRealizacaoISO ? dataISOParaBr(prev.dataRealizacaoISO) : "-"} (${Number(prev.kmRealizacao || 0).toLocaleString("pt-BR")} km)`,
+        `• *Previsão por KM:* ${proxKmTxt}`,
+        `• *Previsão por Data:* ${proxDataBr}`,
+        "",
+        "Gostaria de agendar ou trazer o veículo para realizar o serviço? Se quiser, já deixamos tudo pronto na oficina!"
+      ];
+
+      if (state.config.foneOficina || state.config.enderecoOficina) {
+        linhas.push("");
+        if (state.config.foneOficina) linhas.push(`📞 *Contato:* ${state.config.foneOficina}`);
+        if (state.config.enderecoOficina) linhas.push(`📍 *Endereço:* ${state.config.enderecoOficina}`);
+      }
+
+      return linhas.join("\n");
+    }
+
+    function chamarClienteWhatsAppPreventiva(idx) {
+      const prev = state.preventivasMonitoramento[idx];
+      if (!prev) return;
+      const foneWa = formatarTelefoneWhatsApp(prev.whatsapp);
+      const msgWa = montarMensagemWhatsAppPreventiva(prev);
+      const waUrl = foneWa
+        ? `https://wa.me/${foneWa}?text=${encodeURIComponent(msgWa)}`
+        : `https://wa.me/?text=${encodeURIComponent(msgWa)}`;
+
+      window.open(waUrl, "_blank", "noopener,noreferrer");
+    }
+
+    function abrirModalAtualizarPreventiva(idx) {
+      const prev = state.preventivasMonitoramento[idx];
+      if (!prev) return;
+      prevEditIdx = idx;
+
+      const subEl = document.getElementById("prev-modal-sub");
+      if (subEl) {
+        subEl.innerHTML = `<b>Veículo:</b> ${escapeHtml(prev.modelo || "-")} (${escapeHtml(prev.placa || "-")}) • <b>Cliente:</b> ${escapeHtml(prev.cliente || "-")} • <b>Serviço:</b> ${escapeHtml(prev.servico || "-")}`;
+      }
+
+      const kmBase = parseInt(String(prev.proximoKm || prev.kmRealizacao || 0).replace(/\D/g, ""), 10) || 0;
+      document.getElementById("prev-edit-km-realizado").value = String(kmBase);
+      document.getElementById("prev-edit-data-realizado").value = hojeISO();
+      document.getElementById("prev-edit-int-km").value = String(prev.intervaloKm ?? 10000);
+      document.getElementById("prev-edit-int-dias").value = String(prev.intervaloDias ?? 180);
+      document.getElementById("prev-edit-oleo-tipo").value = prev.oleoTipo || "";
+      document.getElementById("prev-edit-oleo-marca").value = prev.oleoMarca || "";
+      document.getElementById("prev-edit-obs").value = `Preventiva de ${prev.servico} atualizada.`;
+
+      document.getElementById("modal-atualizar-preventiva")?.classList.add("open");
+    }
+
+    function fecharModalAtualizarPreventiva() {
+      document.getElementById("modal-atualizar-preventiva")?.classList.remove("open");
+      prevEditIdx = null;
+    }
+
+    async function confirmarAtualizacaoPreventiva() {
+      if (prevEditIdx === null || !state.preventivasMonitoramento[prevEditIdx]) return;
+      const prev = state.preventivasMonitoramento[prevEditIdx];
+
+      const kmRealizado = Math.max(0, parseInt(document.getElementById("prev-edit-km-realizado")?.value || "0", 10) || 0);
+      const dataRealizacaoISO = document.getElementById("prev-edit-data-realizado")?.value || hojeISO();
+      const intKm = Math.max(0, parseInt(document.getElementById("prev-edit-int-km")?.value || "0", 10) || 0);
+      const intDias = Math.max(0, parseInt(document.getElementById("prev-edit-int-dias")?.value || "0", 10) || 0);
+      const oleoTipo = (document.getElementById("prev-edit-oleo-tipo")?.value || "").trim().toUpperCase();
+      const oleoMarca = (document.getElementById("prev-edit-oleo-marca")?.value || "").trim().toUpperCase();
+      const obsMecanico = (document.getElementById("prev-edit-obs")?.value || "").trim();
+
+      const proximoKm = kmRealizado > 0 && intKm > 0 ? kmRealizado + intKm : null;
+      let proximaDataISO = "";
+      if (intDias > 0) {
+        const base = new Date(`${dataRealizacaoISO}T12:00:00`);
+        if (!isNaN(base.getTime())) {
+          base.setDate(base.getDate() + intDias);
+          proximaDataISO = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, "0")}-${String(base.getDate()).padStart(2, "0")}`;
+        }
+      }
+
+      prev.kmRealizacao = kmRealizado;
+      prev.dataRealizacaoISO = dataRealizacaoISO;
+      prev.intervaloKm = intKm;
+      prev.proximoKm = proximoKm;
+      prev.intervaloDias = intDias;
+      prev.proximaDataISO = proximaDataISO;
+      if (oleoTipo) prev.oleoTipo = oleoTipo;
+      if (oleoMarca) prev.oleoMarca = oleoMarca;
+
+      const servIdx = state.servicos.findIndex(s => (s.nome || "").toLowerCase() === (prev.servico || "").toLowerCase());
+      if (servIdx >= 0) {
+        state.servicos[servIdx].preventiva = true;
+        state.servicos[servIdx].intervaloKm = intKm;
+        state.servicos[servIdx].intervaloDias = intDias;
+      }
+
+      const placaNorm = normalizarPlacaChave(prev.placa);
+      const clienteNorm = normalizarNomeChave(prev.cliente);
+      const cliIdx = state.clientes.findIndex(c => {
+        const pC = normalizarPlacaChave(c.placa);
+        const nC = normalizarNomeChave(c.cliente);
+        return (placaNorm && pC === placaNorm) || (clienteNorm && nC === clienteNorm);
+      });
+
+      if (cliIdx >= 0) {
+        const cliAtual = normalizarClienteCadastro(state.clientes[cliIdx]);
+        state.clientes[cliIdx] = normalizarClienteCadastro({
+          ...cliAtual,
+          km: kmRealizado > 0 ? String(kmRealizado) : cliAtual.km,
+          obs: obsMecanico
+            ? `${cliAtual.obs ? cliAtual.obs + " | " : ""}${obsMecanico} (Próx: ${proximoKm ? `${proximoKm} km` : "-"} / ${proximaDataISO ? dataISOParaBr(proximaDataISO) : "-"})`
+            : cliAtual.obs
+        });
+      }
+
+      const dataBr = dataISOParaBr(dataRealizacaoISO);
+      const horaAtual = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      const itemAtualizado = normalizarItemDePatio({
+        nome: `${prev.servico} (Preventiva Atualizada)`,
+        qtdPeca: 1,
+        valorPeca: 0,
+        garantiaDias: 90,
+        oleoTipo: prev.oleoTipo || "",
+        oleoMarca: prev.oleoMarca || "",
+        detalhes: `Próx: ${proximoKm ? `${proximoKm} km` : "-"} | Data: ${proximaDataISO ? dataISOParaBr(proximaDataISO) : "-"}`
+      }, dataRealizacaoISO);
+
+      state.historico.unshift({
+        id: "HIST_PREV_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+        tipoEvento: "PREVENTIVA_ATUALIZADA",
+        cliente: prev.cliente,
+        whatsapp: prev.whatsapp || "",
+        modelo: prev.modelo,
+        ano: prev.ano || "",
+        placa: prev.placa,
+        km: String(kmRealizado),
+        obsMecanico: obsMecanico || `Preventiva atualizada. Próxima: ${proximoKm ? `${proximoKm} km` : "-"} / ${proximaDataISO ? dataISOParaBr(proximaDataISO) : "-"}.`,
+        itens: [itemAtualizado],
+        servicosAtuais: [itemAtualizado],
+        itens_json: JSON.stringify([itemAtualizado]),
+        maoDeObraGeral: 0,
+        dataEntrada: dataBr,
+        horaEntrada: horaAtual,
+        dataEventoISO: dataRealizacaoISO,
+        dataEventoBR: dataBr,
+        horaEvento: horaAtual,
+        pagamento: "Preventiva Atualizada"
+      });
+
+      fecharModalAtualizarPreventiva();
+      await saveState(true);
+      alert(`Preventiva de ${prev.modelo} (${prev.placa}) atualizada! Próxima: ${proximoKm ? `${proximoKm.toLocaleString("pt-BR")} km` : "-"} • ${proximaDataISO ? dataISOParaBr(proximaDataISO) : "-"}.`);
+    }
+
+    async function enviarPreventivaParaPatio(idx) {
+      const prev = state.preventivasMonitoramento[idx];
+      if (!prev) return;
+
+      const agora = new Date();
+      const dataEntradaStr = agora.toLocaleDateString("pt-BR");
+      const horaEntradaStr = agora.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      const dataISO = hojeISO();
+      const kmAtualStr = prev.kmRealizacao ? String(prev.kmRealizacao) : "";
+
+      const itemPreventiva = normalizarItemDePatio({
+        nome: prev.servico || "Serviço Preventivo",
+        qtdPeca: 1,
+        valorPeca: 0,
+        garantiaDias: 90,
+        oleoTipo: prev.oleoTipo || "",
+        oleoMarca: prev.oleoMarca || "",
+        detalhes: `Serviço preventivo (${prev.intervaloKm || 0} km / ${prev.intervaloDias || 0} dias)`
+      }, dataISO);
+
+      const veiculo = sincronizarCamposItensNoVeiculo({
+        id: "OS_PREV_" + Date.now(),
+        cliente: prev.cliente,
+        whatsapp: prev.whatsapp || "",
+        modelo: prev.modelo,
+        ano: prev.ano || "",
+        placa: prev.placa,
+        km: kmAtualStr,
+        obsMecanico: `Cliente aprovou e enviou o veículo para o pátio para realizar preventiva: ${prev.servico}.`,
+        itens: [itemPreventiva],
+        servicosAtuais: [itemPreventiva],
+        itens_json: JSON.stringify([itemPreventiva]),
+        maoDeObraGeral: 0,
+        dataEntrada: dataEntradaStr,
+        horaEntrada: horaEntradaStr,
+        status: "NO_PATIO"
+      });
+
+      state.patio.unshift(veiculo);
+      sincronizarClienteNoCadastro(veiculo);
+
+      state.historico.unshift({
+        id: "HIST_OS_PREV_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+        tipoEvento: "ENTRADA_NO_PATIO_PREVENTIVA",
+        cliente: veiculo.cliente,
+        whatsapp: veiculo.whatsapp,
+        modelo: veiculo.modelo,
+        ano: veiculo.ano,
+        placa: veiculo.placa,
+        km: veiculo.km,
+        obsMecanico: veiculo.obsMecanico,
+        itens: [itemPreventiva],
+        servicosAtuais: [itemPreventiva],
+        itens_json: JSON.stringify([itemPreventiva]),
+        maoDeObraGeral: 0,
+        dataEntrada: dataEntradaStr,
+        horaEntrada: horaEntradaStr,
+        dataEventoISO: dataISO,
+        dataEventoBR: dataEntradaStr,
+        horaEvento: horaEntradaStr,
+        pagamento: "Aguardando Saída"
+      });
+
+      await saveState(false);
+      renderizarPatio();
+      renderizarHistorico();
+      atualizarBadges();
+      alert(`Veículo ${veiculo.modelo} (${veiculo.placa}) enviado para o Pátio para realizar ${prev.servico}!`);
+      navegar("patio");
+    }
+
     function renderizarMonitoramentoPreventivas() {
       const container = document.getElementById("lista-preventivas-monitor");
       const status = document.getElementById("status-preventivas-monitor");
       const q = (document.getElementById("busca-preventivas")?.value || "").trim().toLowerCase();
       if (!container) return;
 
-      const lista = state.preventivasMonitoramento.filter(p => {
-        if (!q) return true;
-        return (
-          (p.cliente || "").toLowerCase().includes(q) ||
-          (p.modelo || "").toLowerCase().includes(q) ||
-          (p.placa || "").toLowerCase().includes(q) ||
-          (p.servico || "").toLowerCase().includes(q) ||
-          (p.oleoTipo || "").toLowerCase().includes(q) ||
-          (p.oleoMarca || "").toLowerCase().includes(q)
-        );
-      });
+      const lista = state.preventivasMonitoramento
+        .map((p, idx) => ({ p, idx }))
+        .filter(({ p }) => {
+          if (!q) return true;
+          return (
+            (p.cliente || "").toLowerCase().includes(q) ||
+            (p.modelo || "").toLowerCase().includes(q) ||
+            (p.placa || "").toLowerCase().includes(q) ||
+            (p.servico || "").toLowerCase().includes(q) ||
+            (p.oleoTipo || "").toLowerCase().includes(q) ||
+            (p.oleoMarca || "").toLowerCase().includes(q)
+          );
+        });
 
       if (status) status.textContent = `${lista.length} veículo(s) em monitoramento`;
 
@@ -4749,7 +5034,7 @@
         return;
       }
 
-      container.innerHTML = lista.map((p, idx) => {
+      container.innerHTML = lista.map(({ p, idx }) => {
         const infoOleo = formatarDetalheOleo(p);
         const proxDataBr = p.proximaDataISO ? dataISOParaBr(p.proximaDataISO) : "-";
         const realDataBr = p.dataRealizacaoISO ? dataISOParaBr(p.dataRealizacaoISO) : "-";
@@ -4776,6 +5061,9 @@
               </div>
             </div>
             <div class="card-actions">
+              <button type="button" class="btn btn-success" onclick="chamarClienteWhatsAppPreventiva(${idx})">Chamar no WhatsApp</button>
+              <button type="button" class="btn" onclick="abrirModalAtualizarPreventiva(${idx})">Atualizar Preventiva</button>
+              <button type="button" class="btn btn-secondary" onclick="enviarPreventivaParaPatio(${idx})">Enviar para o Pátio</button>
               <button type="button" class="btn btn-danger" onclick="removerPreventivaMonitor(${idx})">Remover</button>
             </div>
           </div>
@@ -5344,23 +5632,22 @@
         });
 
       let totalRecebido = 0;
-      let totalPecasRecebido = 0;
-      let totalMoRecebido = 0;
+      let totalPecasRealizado = 0;
+      let totalMoRealizado = 0;
       const porPagamento = {};
 
       saidas.forEach(s => {
         const tot = calcularTotaisOS(s);
         totalRecebido += tot.totalGeral;
-        totalPecasRecebido += tot.totalItens;
-        totalMoRecebido += tot.maoDeObra;
-        const pg = s.pagamento || "Outros";
-        porPagamento[pg] = (porPagamento[pg] || 0) + tot.totalGeral;
+        totalPecasRealizado += tot.totalItens;
+        totalMoRealizado += tot.maoDeObra;
+        const forma = s.pagamento || "Outros";
+        porPagamento[forma] = (porPagamento[forma] || 0) + tot.totalGeral;
       });
 
       let previsaoPatio = 0;
       let totalPecasPatio = 0;
       let totalMoPatio = 0;
-
       patioAtivos.forEach(v => {
         const tot = calcularTotaisOS(v);
         previsaoPatio += tot.totalGeral;
@@ -5370,28 +5657,22 @@
 
       const ticketMedio = saidas.length ? totalRecebido / saidas.length : 0;
 
-      const elRecebido = document.getElementById("fin-total-recebido");
-      const elPrevisao = document.getElementById("fin-previsao-patio");
+      if (resumoEl) {
+        resumoEl.textContent = `${saidas.length} saída(s) concluída(s) • ${patioAtivos.length} veículo(s) no pátio`;
+      }
+      const elRec = document.getElementById("fin-total-recebido");
+      const elPrev = document.getElementById("fin-previsao-patio");
       const elPecasMo = document.getElementById("fin-pecas-mo");
       const elTicket = document.getElementById("fin-ticket-medio");
 
-      if (elRecebido) elRecebido.textContent = formatBRL(totalRecebido);
-      if (elPrevisao) elPrevisao.textContent = formatBRL(previsaoPatio);
-      if (elPecasMo) elPecasMo.textContent = `${formatBRL(totalPecasRecebido + totalPecasPatio)} / ${formatBRL(totalMoRecebido + totalMoPatio)}`;
+      if (elRec) elRec.textContent = formatBRL(totalRecebido);
+      if (elPrev) elPrev.textContent = formatBRL(previsaoPatio);
+      if (elPecasMo) elPecasMo.textContent = `${formatBRL(totalPecasRealizado + totalPecasPatio)} / ${formatBRL(totalMoRealizado + totalMoPatio)}`;
       if (elTicket) elTicket.textContent = formatBRL(ticketMedio);
-      if (resumoEl) resumoEl.textContent = `${saidas.length} baixa(s) • ${patioAtivos.length} no pátio`;
 
-      const pgKeys = Object.keys(porPagamento);
-      const pgLabels = pgKeys.length ? pgKeys : ["Sem Baixas"];
-      const pgVals = pgKeys.length ? pgKeys.map(k => porPagamento[k]) : [0];
-      const corPrimaria = state.config?.corSistema || "#f97316";
-
-      desenharGraficoBarras(
-        "chart-pagamento",
-        pgLabels,
-        pgVals,
-        ["#10b981", "#3b82f6", corPrimaria, "#eab308", "#8b5cf6"]
-      );
+      const pgtoLabels = Object.keys(porPagamento).length ? Object.keys(porPagamento) : ["PIX", "Dinheiro", "Cartão"];
+      const pgtoVals = Object.keys(porPagamento).length ? Object.values(porPagamento) : [0, 0, 0];
+      desenharGraficoBarras("chart-pagamento", pgtoLabels, pgtoVals, ["#10b981", "#3b82f6", "#f97316", "#eab308", "#8b5cf6"]);
 
       desenharGraficoBarras(
         "chart-status-receita",
@@ -5402,35 +5683,31 @@
 
       desenharGraficoBarras(
         "chart-composicao",
-        ["Peças (Baixas)", "Mão de Obra (Baixas)", "Peças (Pátio)", "Mão de Obra (Pátio)"],
-        [totalPecasRecebido, totalMoRecebido, totalPecasPatio, totalMoPatio],
-        ["#38bdf8", "#34d399", "#fb923c", "#facc15"]
+        ["Peças / Itens (Realizado)", "Mão de Obra (Realizado)", "Peças (Pátio)", "Mão de Obra (Pátio)"],
+        [totalPecasRealizado, totalMoRealizado, totalPecasPatio, totalMoPatio],
+        ["#3b82f6", "#f97316", "#60a5fa", "#fb923c"]
       );
 
-      const listaExtrato = document.getElementById("fin-lista-extrato");
-      if (!listaExtrato) return;
+      const extratoEl = document.getElementById("fin-lista-extrato");
+      if (!extratoEl) return;
 
       if (!saidas.length && !patioAtivos.length) {
-        listaExtrato.innerHTML = `<div class="empty-state">Nenhuma movimentação financeira encontrada para o filtro selecionado.</div>`;
+        extratoEl.innerHTML = `<div class="empty-state">Nenhuma movimentação financeira encontrada para este filtro.</div>`;
         return;
       }
 
       const linhasSaida = saidas.map(s => {
         const tot = calcularTotaisOS(s);
         return `
-          <div class="os-card">
+          <div class="os-card" style="border-left-color:var(--success);">
             <div style="flex:1;min-width:240px;">
               <div class="os-main-title">
-                <span>${escapeHtml(s.modelo || "-")} (${escapeHtml(s.placa || "-")})</span>
-                <span class="tag green">BAIXADO • ${escapeHtml(s.pagamento || "-")}</span>
+                <span>${escapeHtml(s.modelo)} (${escapeHtml(s.placa)})</span>
+                <span class="tag green">RECEBIDO • ${formatBRL(tot.totalGeral)}</span>
+                <span class="tag">${escapeHtml(s.pagamento || "-")}</span>
               </div>
               <div class="os-meta">
-                <b>Cliente:</b> ${escapeHtml(s.cliente || "-")} • <b>Data Saída:</b> ${escapeHtml(s.dataSaida || s.dataEventoBR || "-")} ${escapeHtml(s.horaSaida || "")}
-              </div>
-              <div class="os-detail-grid">
-                <div><b>Peças:</b> ${formatBRL(tot.totalItens)}</div>
-                <div><b>Mão de Obra:</b> ${formatBRL(tot.maoDeObra)}</div>
-                <div><b>Total Recebido:</b> <b style="color:#34d399;">${formatBRL(tot.totalGeral)}</b></div>
+                <b>Cliente:</b> ${escapeHtml(s.cliente)} • <b>Data Saída:</b> ${escapeHtml(s.dataSaida || s.dataEventoBR || "-")} ${escapeHtml(s.horaSaida || "")} • <b>Peças:</b> ${formatBRL(tot.totalItens)} • <b>Mão de Obra:</b> ${formatBRL(tot.maoDeObra)}
               </div>
             </div>
           </div>
@@ -5440,26 +5717,21 @@
       const linhasPatio = patioAtivos.map(v => {
         const tot = calcularTotaisOS(v);
         return `
-          <div class="os-card">
+          <div class="os-card" style="border-left-color:var(--warning);">
             <div style="flex:1;min-width:240px;">
               <div class="os-main-title">
-                <span>${escapeHtml(v.modelo || "-")} (${escapeHtml(v.placa || "-")})</span>
-                <span class="tag amber">PREVISÃO NO PÁTIO</span>
+                <span>${escapeHtml(v.modelo)} (${escapeHtml(v.placa)})</span>
+                <span class="tag amber">PREVISÃO NO PÁTIO • ${formatBRL(tot.totalGeral)}</span>
               </div>
               <div class="os-meta">
-                <b>Cliente:</b> ${escapeHtml(v.cliente || "-")} • <b>Entrada:</b> ${escapeHtml(v.dataEntrada || "-")}
-              </div>
-              <div class="os-detail-grid">
-                <div><b>Peças:</b> ${formatBRL(tot.totalItens)}</div>
-                <div><b>Mão de Obra:</b> ${formatBRL(tot.maoDeObra)}</div>
-                <div><b>Previsão Total:</b> <b style="color:#facc15;">${formatBRL(tot.totalGeral)}</b></div>
+                <b>Cliente:</b> ${escapeHtml(v.cliente)} • <b>Entrada:</b> ${escapeHtml(v.dataEntrada || "-")} • <b>Peças:</b> ${formatBRL(tot.totalItens)} • <b>Mão de Obra:</b> ${formatBRL(tot.maoDeObra)}
               </div>
             </div>
           </div>
         `;
       });
 
-      listaExtrato.innerHTML = [...linhasSaida, ...linhasPatio].join("");
+      extratoEl.innerHTML = [...linhasSaida, ...linhasPatio].join("");
     }
 
     function abrirSubmenuConfig(sub) {
@@ -5469,40 +5741,51 @@
       document.querySelectorAll(".sub-section").forEach(s => s.classList.remove("active"));
       document.getElementById(`sub-${sub}`)?.classList.add("active");
 
-      if (sub === "oficina") renderizarListaEditarDados();
+      if (sub === "oficina") renderizarSubmenuOficina();
       if (sub === "servicos") renderizarServicosCadastrados();
       if (sub === "preventivas") renderizarPreventivasConfig();
+      if (sub === "cor") {
+        const corAtual = state.config.corSistema || "#f97316";
+        const el = document.getElementById("cor-atual-texto");
+        if (el) {
+          el.textContent = corAtual;
+          el.style.borderColor = corAtual;
+        }
+      }
       if (sub === "pagamento") renderizarPagamentos();
     }
 
     function renderizarConfiguracoes() {
-      document.getElementById("cfg-nome").value = state.config.nomeOficina || "";
-      document.getElementById("cfg-fone").value = state.config.foneOficina || "";
-      document.getElementById("cfg-endereco").value = state.config.enderecoOficina || "";
+      const nomeEl = document.getElementById("cfg-nome");
+      const foneEl = document.getElementById("cfg-fone");
+      const endEl = document.getElementById("cfg-endereco");
+
+      if (nomeEl) nomeEl.value = state.config.nomeOficina || "";
+      if (foneEl) foneEl.value = state.config.foneOficina || "";
+      if (endEl) endEl.value = state.config.enderecoOficina || "";
+
       atualizarPreviewLogo();
-
-      const cor = state.config.corSistema || "#f97316";
-      const corTxt = document.getElementById("cor-atual-texto");
-      if (corTxt) {
-        corTxt.textContent = cor;
-        corTxt.style.borderColor = cor;
-      }
-
-      renderizarListaEditarDados();
+      renderizarSubmenuOficina();
       renderizarServicosCadastrados();
       renderizarPreventivasConfig();
       renderizarPagamentos();
+
+      const corAtual = state.config.corSistema || "#f97316";
+      const el = document.getElementById("cor-atual-texto");
+      if (el) {
+        el.textContent = corAtual;
+        el.style.borderColor = corAtual;
+      }
     }
 
     function atualizarPreviewLogo() {
       const img = document.getElementById("cfg-logo-preview");
       const status = document.getElementById("cfg-logo-status");
       if (!img || !status) return;
-
       if (state.config.logoDataUrl) {
         img.src = state.config.logoDataUrl;
         img.style.display = "block";
-        status.textContent = "Logo carregada do aparelho.";
+        status.textContent = "Logo carregada e salva para PDF, comprovantes e menu.";
       } else {
         img.src = "";
         img.style.display = "none";
@@ -5511,70 +5794,81 @@
     }
 
     function processarUploadLogo(event) {
-      const file = event.target.files?.[0];
+      const file = event.target?.files?.[0];
       if (!file) return;
       if (!file.type.startsWith("image/")) {
-        return alert("Selecione um arquivo de imagem válido.");
+        return alert("Selecione um arquivo de imagem (PNG, JPG, WEBP).");
       }
+      if (file.size > 1500000) {
+        return alert("Escolha uma imagem de até 1,5 MB para manter o sistema rápido.");
+      }
+
       const reader = new FileReader();
       reader.onload = () => {
         state.config.logoDataUrl = String(reader.result || "");
         atualizarPreviewLogo();
         aplicarMarcaOficina();
         saveState(false);
+        alert("Logo da oficina salva com sucesso!");
       };
       reader.readAsDataURL(file);
     }
 
     function removerLogo() {
       state.config.logoDataUrl = "";
-      const fileInput = document.getElementById("cfg-logo-file");
-      if (fileInput) fileInput.value = "";
+      const fileInp = document.getElementById("cfg-logo-file");
+      if (fileInp) fileInp.value = "";
       atualizarPreviewLogo();
       aplicarMarcaOficina();
       saveState(false);
     }
 
     async function salvarConfiguracoesOficina() {
-      state.config.nomeOficina = document.getElementById("cfg-nome").value.trim() || window.sessaoOficina.nomeOficina || "NEXUS OFICINA";
+      const nomeDigitado = document.getElementById("cfg-nome").value.trim();
+      state.config.nomeOficina = nomeDigitado || state.config.nomeOficina || window.sessaoOficina.nomeOficina || "NEXUS OFICINA";
       state.config.foneOficina = document.getElementById("cfg-fone").value.trim();
       state.config.enderecoOficina = document.getElementById("cfg-endereco").value.trim();
+      state.config.pastaSaidas = PASTA_SAIDAS_ALVO;
+
+      if (window.sessaoOficina.ativa && window.sessaoOficina.idOficina) {
+        window.sessaoOficina.nomeOficina = state.config.nomeOficina;
+        try {
+          await db.collection("oficinas").doc(window.sessaoOficina.idOficina).set({
+            nome: state.config.nomeOficina
+          }, { merge: true });
+        } catch {}
+      }
+
       aplicarMarcaOficina();
       await saveState(false);
       alert("Configurações da oficina salvas!");
     }
 
-    function renderizarListaEditarDados() {
-      const container = document.getElementById("lista-editar-dados");
-      if (!container) return;
-
+    function renderizarSubmenuOficina() {
+      const listaCli = document.getElementById("lista-editar-dados");
+      if (!listaCli) return;
       if (!state.clientes.length) {
-        container.innerHTML = `<div class="empty-state">Nenhum cliente/veículo cadastrado ainda.</div>`;
-        return;
-      }
-
-      container.innerHTML = state.clientes.map((cBruto, idx) => {
-        const c = normalizarClienteCadastro(cBruto);
-        return `
-          <div class="os-card">
-            <div style="flex:1;min-width:220px;">
+        listaCli.innerHTML = `<div class="empty-state">Nenhum cliente ou veículo cadastrado ainda.</div>`;
+      } else {
+        listaCli.innerHTML = state.clientes.map((c, idx) => `
+          <div class="os-card" style="margin-bottom:10px;">
+            <div>
               <div class="os-main-title">
                 <span>${escapeHtml(c.cliente || "-")}</span>
                 ${c.placa && c.placa !== "-" ? `<span class="tag">${escapeHtml(c.placa)}</span>` : ""}
               </div>
               <div class="os-meta">
-                <b>Veículo:</b> ${escapeHtml(c.modelo || "-")}${c.ano ? ` (${escapeHtml(c.ano)})` : ""}
+                <b>Veículo:</b> ${escapeHtml(c.modelo || "-")} ${c.ano ? `(${escapeHtml(c.ano)})` : ""}
                 ${c.whatsapp && c.whatsapp !== "-" ? ` • <b>WhatsApp:</b> ${escapeHtml(c.whatsapp)}` : ""}
-                ${c.cpf && c.cpf !== "-" ? ` • <b>CPF/CNPJ:</b> ${escapeHtml(c.cpf)}` : ""}
+                ${c.km && c.km !== "-" ? ` • <b>KM:</b> ${escapeHtml(c.km)}` : ""}
               </div>
             </div>
             <div class="card-actions">
               <button type="button" class="btn btn-secondary" onclick="abrirTelaEdicao('cliente', ${idx})">Editar Dados</button>
-              <button type="button" class="btn btn-danger" onclick="excluirCliente(${idx})">Excluir</button>
             </div>
           </div>
-        `;
-      }).join("");
+        `).join("");
+      }
     }
 
     function alternarMarcarPreventivaNovoServico() {
@@ -5583,10 +5877,12 @@
       if (!btn) return;
       btn.setAttribute("aria-pressed", String(novoServicoPrecisaPreventiva));
       if (novoServicoPrecisaPreventiva) {
-        btn.className = "btn";
+        btn.classList.remove("btn-secondary");
+        btn.classList.add("btn-success");
         btn.textContent = "☑ Precisa de Preventiva";
       } else {
-        btn.className = "btn btn-secondary";
+        btn.classList.remove("btn-success");
+        btn.classList.add("btn-secondary");
         btn.textContent = "☐ Precisa de Preventiva";
       }
     }
@@ -5596,23 +5892,33 @@
       const nome = (input?.value || "").trim();
       if (!nome) return alert("Digite o nome do serviço.");
 
-      const existe = state.servicos.some(s => s.nome.toLowerCase() === nome.toLowerCase());
-      if (existe) return alert("Este serviço já está cadastrado.");
+      const precisaPrev = Boolean(novoServicoPrecisaPreventiva);
+      const idx = state.servicos.findIndex(s => s.nome.toLowerCase() === nome.toLowerCase());
 
-      state.servicos.push({
-        nome,
-        preventiva: novoServicoPrecisaPreventiva,
-        intervaloKm: novoServicoPrecisaPreventiva ? 10000 : 0,
-        intervaloDias: novoServicoPrecisaPreventiva ? 180 : 0
-      });
+      if (idx >= 0) {
+        state.servicos[idx].nome = nome;
+        state.servicos[idx].preventiva = precisaPrev;
+        if (precisaPrev) {
+          state.servicos[idx].intervaloKm = state.servicos[idx].intervaloKm || 10000;
+          state.servicos[idx].intervaloDias = state.servicos[idx].intervaloDias || 180;
+        }
+      } else {
+        state.servicos.unshift({
+          nome,
+          preventiva: precisaPrev,
+          intervaloKm: precisaPrev ? 10000 : 0,
+          intervaloDias: precisaPrev ? 180 : 0
+        });
+      }
 
-      input.value = "";
+      if (input) input.value = "";
       novoServicoPrecisaPreventiva = false;
-      const btn = document.getElementById("btn-marcar-preventiva-novo");
-      if (btn) {
-        btn.setAttribute("aria-pressed", "false");
-        btn.className = "btn btn-secondary";
-        btn.textContent = "☐ Precisa de Preventiva";
+      const btnPrev = document.getElementById("btn-marcar-preventiva-novo");
+      if (btnPrev) {
+        btnPrev.setAttribute("aria-pressed", "false");
+        btnPrev.classList.remove("btn-success");
+        btnPrev.classList.add("btn-secondary");
+        btnPrev.textContent = "☐ Precisa de Preventiva";
       }
 
       await saveState(false);
@@ -5625,16 +5931,18 @@
       const s = state.servicos[idx];
       if (!s) return;
       s.preventiva = !s.preventiva;
-      if (s.preventiva && (!s.intervaloKm || s.intervaloKm <= 0)) s.intervaloKm = 10000;
-      if (s.preventiva && (!s.intervaloDias || s.intervaloDias <= 0)) s.intervaloDias = 180;
+      if (s.preventiva) {
+        s.intervaloKm = s.intervaloKm || 10000;
+        s.intervaloDias = s.intervaloDias || 180;
+      }
       await saveState(false);
       renderizarServicosCadastrados();
       renderizarPreventivasConfig();
       popularAtalhosNovaOS();
     }
 
-    async function removerServicoCad(idx) {
-      if (!confirm("Remover este serviço?")) return;
+    async function excluirServicoCadastrado(idx) {
+      if (!confirm("Excluir este serviço?")) return;
       state.servicos.splice(idx, 1);
       await saveState(false);
       renderizarServicosCadastrados();
@@ -5652,20 +5960,20 @@
       }
 
       container.innerHTML = state.servicos.map((s, idx) => `
-        <div class="os-card">
+        <div class="os-card" style="margin-bottom:10px;">
           <div>
             <div class="os-main-title">
               <span>${escapeHtml(s.nome)}</span>
               ${s.preventiva
-                ? `<span class="tag green">PREVENTIVA (${s.intervaloKm || 0} km / ${s.intervaloDias || 0} dias)</span>`
+                ? `<span class="tag green">PREVENTIVA ATIVA (${s.intervaloKm || 0} km / ${s.intervaloDias || 0} dias)</span>`
                 : `<span class="tag">SEM PREVENTIVA</span>`}
             </div>
           </div>
           <div class="card-actions">
-            <button type="button" class="btn btn-secondary" onclick="alternarPreventivaServico(${idx})">
-              ${s.preventiva ? "Desmarcar Preventiva" : "Marcar Preventiva"}
+            <button type="button" class="btn ${s.preventiva ? "btn-success" : "btn-secondary"}" onclick="alternarPreventivaServico(${idx})">
+              ${s.preventiva ? "☑ Preventiva Ativa" : "☐ Marcar Preventiva"}
             </button>
-            <button type="button" class="btn btn-danger" onclick="removerServicoCad(${idx})">Excluir</button>
+            <button type="button" class="btn btn-danger" onclick="excluirServicoCadastrado(${idx})">Excluir</button>
           </div>
         </div>
       `).join("");
@@ -5675,35 +5983,35 @@
       const container = document.getElementById("lista-preventivas");
       if (!container) return;
 
-      const prevs = state.servicos
+      const itensPrev = state.servicos
         .map((s, idx) => ({ s, idx }))
-        .filter(item => item.s.preventiva);
+        .filter(({ s }) => s.preventiva);
 
-      if (!prevs.length) {
+      if (!itensPrev.length) {
         container.innerHTML = `
           <div class="empty-state">
-            Nenhum serviço marcado com <b>Precisa de Preventiva</b>.<br/>
-            Vá na aba <b>Serviços</b> e marque um serviço para configurar os KMs e Dias.
+            Nenhum serviço marcado com preventiva ainda.<br/>
+            Vá no submenu <b>Serviços</b> e clique em <b>Marcar Preventiva</b> no serviço desejado.
           </div>
         `;
         return;
       }
 
-      container.innerHTML = prevs.map(({ s, idx }) => `
-        <div class="os-card">
+      container.innerHTML = itensPrev.map(({ s, idx }) => `
+        <div class="os-card" style="margin-bottom:12px;">
           <div style="flex:1;min-width:250px;">
             <div class="os-main-title">
               <span>${escapeHtml(s.nome)}</span>
-              <span class="tag green">PREVENTIVA ATIVA</span>
+              <span class="tag green">PREVENTIVA</span>
             </div>
             <div class="grid-2" style="margin-top:10px;">
               <div class="field">
-                <label>Intervalo em KMs</label>
-                <input type="number" id="prev-km-${idx}" value="${s.intervaloKm || 0}" min="0" step="500" />
+                <label>A cada quantos KMs?</label>
+                <input type="number" id="prev-km-${idx}" value="${s.intervaloKm ?? 10000}" min="0" step="500" />
               </div>
               <div class="field">
-                <label>Intervalo em Dias</label>
-                <input type="number" id="prev-dias-${idx}" value="${s.intervaloDias || 0}" min="0" step="1" />
+                <label>A cada quantos Dias?</label>
+                <input type="number" id="prev-dias-${idx}" value="${s.intervaloDias ?? 180}" min="0" step="1" />
               </div>
             </div>
           </div>
@@ -5719,275 +6027,231 @@
       if (!s) return;
       const kmVal = Math.max(0, parseInt(document.getElementById(`prev-km-${idx}`)?.value || "0", 10) || 0);
       const diasVal = Math.max(0, parseInt(document.getElementById(`prev-dias-${idx}`)?.value || "0", 10) || 0);
+
+      s.preventiva = true;
       s.intervaloKm = kmVal;
       s.intervaloDias = diasVal;
+
       await saveState(false);
+      renderizarServicosCadastrados();
+      renderizarPreventivasConfig();
       popularAtalhosNovaOS();
-      alert(`Preventiva de "${s.nome}" salva: ${kmVal} km e ${diasVal} dias.`);
-    }
-
-    function renderizarPagamentos() {
-      const container = document.getElementById("lista-pagamentos");
-      if (!container) return;
-
-      container.innerHTML = state.pagamentos.map((p, idx) => `
-        <div class="os-card">
-          <div>
-            <div class="os-main-title">
-              <span>${escapeHtml(p.nome)}</span>
-              <span class="tag ${p.ativo ? "green" : ""}">${p.ativo ? "ATIVO" : "DESATIVADO"}</span>
-            </div>
-          </div>
-          <div class="card-actions">
-            <button type="button" class="btn ${p.ativo ? "btn-secondary" : "btn-success"}" onclick="alternarPagamento(${idx})">
-              ${p.ativo ? "Desativar" : "Ativar"}
-            </button>
-          </div>
-        </div>
-      `).join("");
+      alert(`Preventiva de "${s.nome}" salva: a cada ${kmVal} km e ${diasVal} dias.`);
     }
 
     async function adicionarFormaPagamento() {
       const input = document.getElementById("nova-forma-pagamento");
       const nome = (input?.value || "").trim();
       if (!nome) return alert("Digite o nome da forma de pagamento.");
-      if (state.pagamentos.some(p => p.nome.toLowerCase() === nome.toLowerCase())) {
-        return alert("Essa forma de pagamento já existe.");
-      }
+
+      const existe = state.pagamentos.some(p => p.nome.toLowerCase() === nome.toLowerCase());
+      if (existe) return alert("Essa forma de pagamento já existe.");
+
       state.pagamentos.push({ nome, ativo: true });
-      input.value = "";
+      if (input) input.value = "";
       await saveState(false);
       renderizarPagamentos();
     }
 
     async function alternarPagamento(idx) {
-      const p = state.pagamentos[idx];
-      if (!p) return;
-      p.ativo = !p.ativo;
+      if (!state.pagamentos[idx]) return;
+      state.pagamentos[idx].ativo = !state.pagamentos[idx].ativo;
       await saveState(false);
       renderizarPagamentos();
     }
 
+    async function excluirPagamento(idx) {
+      if (!confirm("Remover esta forma de pagamento?")) return;
+      state.pagamentos.splice(idx, 1);
+      await saveState(false);
+      renderizarPagamentos();
+    }
+
+    function renderizarPagamentos() {
+      const container = document.getElementById("lista-pagamentos");
+      if (!container) return;
+
+      if (!state.pagamentos.length) {
+        container.innerHTML = `<div class="empty-state">Nenhuma forma de pagamento cadastrada.</div>`;
+        return;
+      }
+
+      container.innerHTML = state.pagamentos.map((p, idx) => `
+        <div class="os-card" style="margin-bottom:10px;">
+          <div>
+            <div class="os-main-title">
+              <span>${escapeHtml(p.nome)}</span>
+              <span class="tag ${p.ativo ? "green" : "red"}">${p.ativo ? "ATIVA" : "DESATIVADA"}</span>
+            </div>
+          </div>
+          <div class="card-actions">
+            <button type="button" class="btn ${p.ativo ? "btn-secondary" : "btn-success"}" onclick="alternarPagamento(${idx})">
+              ${p.ativo ? "Desativar" : "Ativar"}
+            </button>
+            <button type="button" class="btn btn-danger" onclick="excluirPagamento(${idx})">Excluir</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
     async function resetarTodosDados() {
-      if (!confirm("Tem certeza que deseja apagar TODOS os dados salvos da oficina atual?")) return;
-      const nomePadrao = window.sessaoOficina.nomeOficina || state.config?.nomeOficina || "NEXUS OFICINA";
-      state = defaultState(nomePadrao);
+      if (!confirm("Tem certeza que deseja apagar TODOS os dados salvos da oficina?")) return;
+      const nomeAtual = state.config?.nomeOficina || window.sessaoOficina?.nomeOficina || "NEXUS OFICINA";
+      state = defaultState(nomeAtual);
       servicosTemp = [];
       renderServicosTemp();
-      if (window.sessaoOficina.ativa && window.sessaoOficina.idOficina) {
-        try {
-          localStorage.removeItem(obterChaveStorageOficina(window.sessaoOficina.idOficina));
-        } catch {}
-      }
-      aplicarCor(state.config.corSistema);
-      aplicarMarcaOficina();
       await saveState(true);
       alert("Todos os dados da oficina foram resetados.");
     }
 
-    function adicionarEditItemTemp() {
-      const nome = (document.getElementById("edit-item-nome")?.value || "").trim();
-      const qtd = Math.max(1, parseInt(document.getElementById("edit-item-qtd")?.value || "1", 10) || 1);
-      const valor = parseBRL(document.getElementById("edit-item-valor")?.value || "0");
-      const garantia = Math.max(0, parseInt(document.getElementById("edit-item-garantia")?.value || "90", 10) || 0);
-      const obs = (document.getElementById("edit-item-obs")?.value || "").trim();
-
-      if (!nome) return alert("Informe o nome do serviço ou peça.");
-      editItensTemp.push({
-        nome,
-        qtdPeca: qtd,
-        valorPeca: valor,
-        garantiaDias: garantia,
-        detalhes: obs,
-        oleoTipo: "",
-        oleoMarca: ""
-      });
-
-      document.getElementById("edit-item-nome").value = "";
-      document.getElementById("edit-item-qtd").value = "1";
-      document.getElementById("edit-item-valor").value = "";
-      document.getElementById("edit-item-garantia").value = "90";
-      document.getElementById("edit-item-obs").value = "";
-      renderEditItensTemp();
-    }
-
-    function removerEditItemTemp(i) {
-      editItensTemp.splice(i, 1);
-      renderEditItensTemp();
-    }
-
-    function renderEditItensTemp() {
-      const box = document.getElementById("edit-itens-lista");
-      if (!box) return;
-      if (!editItensTemp.length) {
-        box.textContent = "Nenhum item nesta OS.";
-        return;
-      }
-      box.innerHTML = editItensTemp.map((s, i) => {
-        const sub = s.qtdPeca * s.valorPeca;
-        const infoOleo = formatarDetalheOleo(s);
-        return `
-          <div class="item-line">
-            <div>
-              <b>${escapeHtml(s.nome)}</b>${escapeHtml(infoOleo)} — Qtd Peça: <b>${s.qtdPeca}</b> | Valor Peça: <b>${formatBRL(s.valorPeca)}</b> | Garantia: <b>${s.garantiaDias}d</b> | Subtotal: <b>${formatBRL(sub)}</b>
-              ${s.detalhes ? `<br><span class="os-meta">Obs: ${escapeHtml(s.detalhes)}</span>` : ""}
-            </div>
-            <button type="button" class="btn btn-danger" onclick="removerEditItemTemp(${i})">Remover</button>
-          </div>
-        `;
-      }).join("");
-    }
-
-    function adicionarEditOleoTipoTemp() {
-      const inp = document.getElementById("edit-oleo-novo-tipo");
-      const val = (inp?.value || "").trim().toUpperCase();
-      if (!val) return;
-      if (!editOleoTiposTemp.includes(val)) {
-        editOleoTiposTemp.push(val);
-      }
-      inp.value = "";
-      renderEditOleoChips();
-    }
-
-    function removerEditOleoTipoTemp(idx) {
-      editOleoTiposTemp.splice(idx, 1);
-      renderEditOleoChips();
-    }
-
-    function adicionarEditOleoMarcaTemp() {
-      const inp = document.getElementById("edit-oleo-nova-marca");
-      const val = (inp?.value || "").trim().toUpperCase();
-      if (!val) return;
-      if (!editOleoMarcasTemp.includes(val)) {
-        editOleoMarcasTemp.push(val);
-      }
-      inp.value = "";
-      renderEditOleoChips();
-    }
-
-    function removerEditOleoMarcaTemp(idx) {
-      editOleoMarcasTemp.splice(idx, 1);
-      renderEditOleoChips();
-    }
-
-    function renderEditOleoChips() {
-      const boxTipos = document.getElementById("edit-oleo-tipos-chips");
-      const boxMarcas = document.getElementById("edit-oleo-marcas-chips");
-      if (boxTipos) {
-        boxTipos.innerHTML = editOleoTiposTemp.length
-          ? editOleoTiposTemp.map((t, i) => `<span class="chip-item">${escapeHtml(t)} <button type="button" class="chip-remove" onclick="removerEditOleoTipoTemp(${i})">×</button></span>`).join("")
-          : `<span class="os-meta">Nenhum tipo cadastrado.</span>`;
-      }
-      if (boxMarcas) {
-        boxMarcas.innerHTML = editOleoMarcasTemp.length
-          ? editOleoMarcasTemp.map((m, i) => `<span class="chip-item">${escapeHtml(m)} <button type="button" class="chip-remove" onclick="removerEditOleoMarcaTemp(${i})">×</button></span>`).join("")
-          : `<span class="os-meta">Nenhuma marca cadastrada.</span>`;
-      }
-    }
-
+    /* ==================== TELA DE EDIÇÃO DEDICADA ==================== */
     function abrirTelaEdicao(tipo, idx = null) {
       editContext = { tipo, idx };
-      const titulo = document.getElementById("edit-modal-titulo");
-      const desc = document.getElementById("edit-modal-desc");
-      const campos = document.getElementById("edit-modal-campos");
+      const tituloEl = document.getElementById("edit-modal-titulo");
+      const descEl = document.getElementById("edit-modal-desc");
+      const camposEl = document.getElementById("edit-modal-campos");
+      if (!tituloEl || !descEl || !camposEl) return;
+
+      editItensTemp = [];
 
       if (tipo === "oleo") {
         editOleoTiposTemp = [...(state.tiposOleo || TIPOS_OLEO_PADRAO)];
         editOleoMarcasTemp = [...(state.marcasOleo || MARCAS_OLEO_PADRAO)];
-        titulo.textContent = "Editar Tipos e Marcas de Óleo";
-        desc.textContent = "Adicione ou remova viscosidades (tipos) e marcas de óleo para usar na Troca de Óleo.";
-        campos.innerHTML = `
-          <div class="field" style="margin-bottom:14px;">
-            <label>Tipos / Viscosidades de Óleo</label>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <input type="text" id="edit-oleo-novo-tipo" placeholder="Ex.: 0W30" style="flex:1;min-width:160px;" />
-              <button type="button" class="btn" onclick="adicionarEditOleoTipoTemp()">+ Tipo</button>
-            </div>
-            <div id="edit-oleo-tipos-chips" class="chip-list"></div>
-          </div>
-
-          <div class="field">
-            <label>Marcas de Óleo</label>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <input type="text" id="edit-oleo-nova-marca" placeholder="Ex.: AC DELCO" style="flex:1;min-width:160px;" />
-              <button type="button" class="btn" onclick="adicionarEditOleoMarcaTemp()">+ Marca</button>
-            </div>
-            <div id="edit-oleo-marcas-chips" class="chip-list"></div>
-          </div>
-        `;
-        renderEditOleoChips();
+        tituloEl.textContent = "Editar Tipos e Marcas de Óleo";
+        descEl.textContent = "Adicione ou remova tipos de viscosidade e marcas de óleo usadas na troca de óleo.";
+        renderModalOleoCampos();
       } else if (tipo === "oficina") {
-        titulo.textContent = "Editar Dados da Oficina";
-        desc.textContent = "Altere as informações da oficina.";
-        campos.innerHTML = `
+        tituloEl.textContent = "Editar Dados da Oficina";
+        descEl.textContent = "Altere o nome, telefone ou endereço da oficina.";
+        camposEl.innerHTML = `
           <div class="grid-2">
-            <div class="field"><label>Nome da Oficina</label><input type="text" id="edit-cfg-nome" value="${escapeJsAttr(state.config.nomeOficina || "")}" /></div>
-            <div class="field"><label>Telefone / WhatsApp</label><input type="text" id="edit-cfg-fone" value="${escapeJsAttr(state.config.foneOficina || "")}" /></div>
+            <div class="field">
+              <label>Nome da Oficina</label>
+              <input type="text" id="edit-ofic-nome" value="${escapeJsAttr(state.config.nomeOficina || "")}" />
+            </div>
+            <div class="field">
+              <label>Telefone / WhatsApp</label>
+              <input type="text" id="edit-ofic-fone" value="${escapeJsAttr(state.config.foneOficina || "")}" />
+            </div>
           </div>
-          <div class="field" style="margin-top:12px;"><label>Endereço da Oficina</label><input type="text" id="edit-cfg-end" value="${escapeJsAttr(state.config.enderecoOficina || "")}" /></div>
+          <div class="field" style="margin-top:12px;">
+            <label>Endereço</label>
+            <input type="text" id="edit-ofic-end" value="${escapeJsAttr(state.config.enderecoOficina || "")}" />
+          </div>
         `;
       } else if (tipo === "cor") {
-        titulo.textContent = "Editar Cor do Sistema";
-        desc.textContent = "Escolha uma cor ou digite um código hexadecimal (#RRGGBB).";
-        campos.innerHTML = `
-          <div class="field"><label>Cor em Hexadecimal</label><input type="text" id="edit-cor-hex" value="${escapeJsAttr(state.config.corSistema || "#f97316")}" /></div>
-          <div class="color-swatches">
-            <button type="button" class="swatch-btn" onclick="document.getElementById('edit-cor-hex').value='#f97316'"><span class="swatch-dot" style="background:#f97316;"></span>Laranja Racing</button>
-            <button type="button" class="swatch-btn" onclick="document.getElementById('edit-cor-hex').value='#3b82f6'"><span class="swatch-dot" style="background:#3b82f6;"></span>Azul</button>
-            <button type="button" class="swatch-btn" onclick="document.getElementById('edit-cor-hex').value='#10b981'"><span class="swatch-dot" style="background:#10b981;"></span>Verde</button>
-            <button type="button" class="swatch-btn" onclick="document.getElementById('edit-cor-hex').value='#eab308'"><span class="swatch-dot" style="background:#eab308;"></span>Amarelo</button>
-            <button type="button" class="swatch-btn" onclick="document.getElementById('edit-cor-hex').value='#8b5cf6'"><span class="swatch-dot" style="background:#8b5cf6;"></span>Roxo</button>
-            <button type="button" class="swatch-btn" onclick="document.getElementById('edit-cor-hex').value='#f43f5e'"><span class="swatch-dot" style="background:#f43f5e;"></span>Vermelho</button>
+        tituloEl.textContent = "Editar Cor do Sistema";
+        descEl.textContent = "Escolha uma cor ou digite um código hexadecimal (ex.: #f97316).";
+        const corAtual = state.config.corSistema || "#f97316";
+        camposEl.innerHTML = `
+          <div class="field">
+            <label>Cor Principal (HEX)</label>
+            <input type="color" id="edit-cor-picker" value="${escapeJsAttr(corAtual)}" style="height:46px;padding:4px;" oninput="document.getElementById('edit-cor-hex').value=this.value" />
+            <input type="text" id="edit-cor-hex" value="${escapeJsAttr(corAtual)}" style="margin-top:8px;" />
           </div>
         `;
       } else if (tipo === "cliente") {
         const c = normalizarClienteCadastro(state.clientes[idx]);
         if (!c) return;
-        titulo.textContent = "Editar Cliente e Veículo";
-        desc.textContent = "Altere os dados do cliente e do veículo.";
-        campos.innerHTML = `
+        tituloEl.textContent = "Editar Cliente e Veículo";
+        descEl.textContent = "Atualize os dados completos do cliente e do veículo.";
+        camposEl.innerHTML = `
           <div class="grid-2">
-            <div class="field"><label>Cliente</label><input type="text" id="edit-cli-nome" value="${escapeJsAttr(c.cliente || "")}" /></div>
-            <div class="field"><label>WhatsApp</label><input type="text" id="edit-cli-wa" value="${escapeJsAttr(c.whatsapp && c.whatsapp !== "-" ? c.whatsapp : "")}" /></div>
-            <div class="field"><label>CPF / CNPJ</label><input type="text" id="edit-cli-cpf" value="${escapeJsAttr(c.cpf && c.cpf !== "-" ? c.cpf : "")}" /></div>
-            <div class="field"><label>E-mail</label><input type="text" id="edit-cli-email" value="${escapeJsAttr(c.email && c.email !== "-" ? c.email : "")}" /></div>
-            <div class="field"><label>Veículo / Modelo</label><input type="text" id="edit-cli-modelo" value="${escapeJsAttr(c.modelo || "")}" /></div>
-            <div class="field"><label>Placa</label><input type="text" id="edit-cli-placa" value="${escapeJsAttr(c.placa && c.placa !== "-" ? c.placa : "")}" /></div>
-            <div class="field"><label>Ano</label><input type="text" id="edit-cli-ano" value="${escapeJsAttr(c.ano || "")}" /></div>
-            <div class="field"><label>Cor</label><input type="text" id="edit-cli-cor" value="${escapeJsAttr(c.cor && c.cor !== "-" ? c.cor : "")}" /></div>
-            <div class="field"><label>KM Atual</label><input type="text" id="edit-cli-km" value="${escapeJsAttr(c.km && c.km !== "-" ? c.km : "")}" /></div>
-            <div class="field"><label>Endereço</label><input type="text" id="edit-cli-end" value="${escapeJsAttr(c.endereco && c.endereco !== "-" ? c.endereco : "")}" /></div>
+            <div class="field">
+              <label>Nome do Cliente</label>
+              <input type="text" id="edit-cli-nome" value="${escapeJsAttr(c.cliente === "-" ? "" : (c.cliente || ""))}" />
+            </div>
+            <div class="field">
+              <label>WhatsApp</label>
+              <input type="text" id="edit-cli-wa" value="${escapeJsAttr(c.whatsapp === "-" ? "" : (c.whatsapp || ""))}" />
+            </div>
+            <div class="field">
+              <label>CPF / CNPJ</label>
+              <input type="text" id="edit-cli-cpf" value="${escapeJsAttr(c.cpf === "-" ? "" : (c.cpf || ""))}" />
+            </div>
+            <div class="field">
+              <label>E-mail</label>
+              <input type="email" id="edit-cli-email" value="${escapeJsAttr(c.email === "-" ? "" : (c.email || ""))}" />
+            </div>
           </div>
-          <div class="field" style="margin-top:12px;"><label>Observações</label><textarea id="edit-cli-obs">${escapeHtml(c.obs || "")}</textarea></div>
+          <div class="field" style="margin-top:10px;">
+            <label>Endereço</label>
+            <input type="text" id="edit-cli-end" value="${escapeJsAttr(c.endereco === "-" ? "" : (c.endereco || ""))}" />
+          </div>
+          <div class="grid-2" style="margin-top:10px;">
+            <div class="field">
+              <label>Veículo / Modelo</label>
+              <input type="text" id="edit-cli-modelo" value="${escapeJsAttr(c.modelo === "-" ? "" : (c.modelo || ""))}" />
+            </div>
+            <div class="field">
+              <label>Placa</label>
+              <input type="text" id="edit-cli-placa" value="${escapeJsAttr(c.placa === "-" ? "" : (c.placa || ""))}" />
+            </div>
+          </div>
+          <div class="grid-3" style="margin-top:10px;">
+            <div class="field">
+              <label>Ano</label>
+              <input type="text" id="edit-cli-ano" value="${escapeJsAttr(c.ano || "")}" />
+            </div>
+            <div class="field">
+              <label>Cor</label>
+              <input type="text" id="edit-cli-cor" value="${escapeJsAttr(c.cor === "-" ? "" : (c.cor || ""))}" />
+            </div>
+            <div class="field">
+              <label>KM Atual</label>
+              <input type="text" id="edit-cli-km" value="${escapeJsAttr(c.km === "-" ? "" : (c.km || ""))}" />
+            </div>
+          </div>
+          <div class="field" style="margin-top:10px;">
+            <label>Observações</label>
+            <textarea id="edit-cli-obs">${escapeHtml(c.obs || "")}</textarea>
+          </div>
         `;
       } else if (tipo === "patio") {
-        const v = enriquecerDadosComCadastroCliente(sincronizarCamposItensNoVeiculo({ ...state.patio[idx] }));
-        if (!v) return;
-        const baseISO = dataBrParaISO(v.dataEntrada) || hojeISO();
-        editItensTemp = obterItensDoVeiculoPatio(v).map(s => normalizarItemDePatio(s, baseISO));
+        const vBruto = state.patio[idx];
+        if (!vBruto) return;
+        const v = enriquecerDadosComCadastroCliente(sincronizarCamposItensNoVeiculo({ ...vBruto }));
         const moAtual = extrairMaoDeObraDoVeiculo(v);
-
-        titulo.textContent = "Editar Veículo, Serviços, Peças e Mão de Obra";
-        desc.textContent = "Altere dados do veículo, observação do mecânico, mão de obra ou serviços e peças da OS.";
-        campos.innerHTML = `
+        editItensTemp = obterItensDoVeiculoPatio(v).map(s => normalizarItemDePatio({ ...s }));
+        tituloEl.textContent = "Editar Veículo no Pátio";
+        descEl.textContent = "Altere dados do veículo, observação do mecânico, mão de obra e serviços/peças.";
+        camposEl.innerHTML = `
           <div class="grid-2">
-            <div class="field"><label>Cliente</label><input type="text" id="edit-pat-cliente" value="${escapeJsAttr(v.cliente || "")}" /></div>
-            <div class="field"><label>WhatsApp</label><input type="text" id="edit-pat-wa" value="${escapeJsAttr(v.whatsapp || "")}" /></div>
-            <div class="field"><label>Veículo / Modelo</label><input type="text" id="edit-pat-modelo" value="${escapeJsAttr(v.modelo || "")}" /></div>
-            <div class="field"><label>Ano</label><input type="text" id="edit-pat-ano" value="${escapeJsAttr(v.ano || "")}" /></div>
-            <div class="field"><label>Placa</label><input type="text" id="edit-pat-placa" value="${escapeJsAttr(v.placa || "")}" /></div>
-            <div class="field"><label>KM Atual</label><input type="text" id="edit-pat-km" value="${escapeJsAttr(v.km || "")}" /></div>
+            <div class="field">
+              <label>Cliente</label>
+              <input type="text" id="edit-pat-cliente" value="${escapeJsAttr(v.cliente || "")}" />
+            </div>
+            <div class="field">
+              <label>WhatsApp</label>
+              <input type="text" id="edit-pat-wa" value="${escapeJsAttr(v.whatsapp || "")}" />
+            </div>
+            <div class="field">
+              <label>Veículo / Modelo</label>
+              <input type="text" id="edit-pat-modelo" value="${escapeJsAttr(v.modelo || "")}" />
+            </div>
+            <div class="field">
+              <label>Ano</label>
+              <input type="text" id="edit-pat-ano" value="${escapeJsAttr(v.ano || "")}" />
+            </div>
+            <div class="field">
+              <label>Placa</label>
+              <input type="text" id="edit-pat-placa" value="${escapeJsAttr(v.placa || "")}" />
+            </div>
+            <div class="field">
+              <label>KM</label>
+              <input type="text" id="edit-pat-km" value="${escapeJsAttr(v.km || "")}" />
+            </div>
           </div>
-          <div class="field" style="margin-top:12px;">
+          <div class="field" style="margin-top:10px;">
             <label>Mão de Obra (R$)</label>
-            <input type="text" id="edit-pat-mo" value="${escapeJsAttr(String(moAtual))}" placeholder="Ex.: 90.00" />
+            <input type="text" id="edit-pat-mo" value="${escapeJsAttr(moAtual)}" />
           </div>
-          <div class="field" style="margin-top:12px;">
+          <div class="field" style="margin-top:10px;">
             <label>Observação do Mecânico (Aviso ao Cliente)</label>
-            <textarea id="edit-pat-obs-mec">${escapeHtml(v.obsMecanico || "")}</textarea>
+            <textarea id="edit-pat-obs">${escapeHtml(v.obsMecanico || "")}</textarea>
           </div>
-          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border-soft);">
-            <label style="display:block;font-size:11.5px;font-weight:700;text-transform:uppercase;color:#cbd5e1;margin-bottom:8px;">Serviços e Peças desta OS</label>
+          <div class="sub-box">
+            <label style="display:block;margin-bottom:8px;font-size:12px;font-weight:700;text-transform:uppercase;color:#cbd5e1;">Serviços e Peças da OS</label>
             <div class="grid-item-add">
               <input type="text" id="edit-item-nome" placeholder="Serviço ou Peça" />
               <input type="number" id="edit-item-qtd" value="1" min="1" />
@@ -5996,15 +6260,124 @@
             <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;align-items:center;">
               <input type="number" id="edit-item-garantia" value="90" min="0" placeholder="Garantia (dias)" style="width:150px;max-width:100%;" />
               <input type="text" id="edit-item-obs" placeholder="Observações / Detalhes da Garantia" style="flex:1;min-width:180px;" />
-              <button type="button" class="btn" onclick="adicionarEditItemTemp()">+ Adicionar Item</button>
+              <button type="button" class="btn" onclick="adicionarItemModalEdicao()">+ Adicionar</button>
             </div>
-            <div id="edit-itens-lista" class="items-box"></div>
+            <div id="edit-lista-itens" class="items-box"></div>
           </div>
         `;
-        renderEditItensTemp();
+        renderItensModalEdicao();
       }
 
       document.getElementById("modal-editar")?.classList.add("open");
+    }
+
+    function renderModalOleoCampos() {
+      const camposEl = document.getElementById("edit-modal-campos");
+      if (!camposEl) return;
+
+      camposEl.innerHTML = `
+        <div class="grid-2">
+          <div class="field">
+            <label>Novo Tipo / Viscosidade (ex.: 0W16, 5W50)</label>
+            <div style="display:flex;gap:8px;">
+              <input type="text" id="novo-oleo-tipo" placeholder="Ex.: 5W30" />
+              <button type="button" class="btn" onclick="adicionarTipoOleoTemp()">+ Tipo</button>
+            </div>
+            <div id="lista-tipos-oleo-temp" class="chip-list">
+              ${editOleoTiposTemp.map((t, i) => `
+                <span class="chip-item">
+                  ${escapeHtml(t)}
+                  <button type="button" class="chip-remove" onclick="removerTipoOleoTemp(${i})">×</button>
+                </span>
+              `).join("") || `<span class="os-meta">Nenhum tipo cadastrado.</span>`}
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Nova Marca de Óleo (ex.: MOTUL, SHELL)</label>
+            <div style="display:flex;gap:8px;">
+              <input type="text" id="novo-oleo-marca" placeholder="Ex.: MOBIL" />
+              <button type="button" class="btn" onclick="adicionarMarcaOleoTemp()">+ Marca</button>
+            </div>
+            <div id="lista-marcas-oleo-temp" class="chip-list">
+              ${editOleoMarcasTemp.map((m, i) => `
+                <span class="chip-item">
+                  ${escapeHtml(m)}
+                  <button type="button" class="chip-remove" onclick="removerMarcaOleoTemp(${i})">×</button>
+                </span>
+              `).join("") || `<span class="os-meta">Nenhuma marca cadastrada.</span>`}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function adicionarTipoOleoTemp() {
+      const inp = document.getElementById("novo-oleo-tipo");
+      const val = (inp?.value || "").trim().toUpperCase();
+      if (!val) return alert("Digite o tipo de óleo.");
+      if (!editOleoTiposTemp.includes(val)) editOleoTiposTemp.push(val);
+      if (inp) inp.value = "";
+      renderModalOleoCampos();
+    }
+
+    function removerTipoOleoTemp(idx) {
+      editOleoTiposTemp.splice(idx, 1);
+      renderModalOleoCampos();
+    }
+
+    function adicionarMarcaOleoTemp() {
+      const inp = document.getElementById("novo-oleo-marca");
+      const val = (inp?.value || "").trim().toUpperCase();
+      if (!val) return alert("Digite a marca de óleo.");
+      if (!editOleoMarcasTemp.includes(val)) editOleoMarcasTemp.push(val);
+      if (inp) inp.value = "";
+      renderModalOleoCampos();
+    }
+
+    function removerMarcaOleoTemp(idx) {
+      editOleoMarcasTemp.splice(idx, 1);
+      renderModalOleoCampos();
+    }
+
+    function adicionarItemModalEdicao() {
+      const nome = document.getElementById("edit-item-nome")?.value.trim();
+      const qtdPeca = Math.max(1, parseInt(document.getElementById("edit-item-qtd")?.value, 10) || 1);
+      const valorPeca = parseBRL(document.getElementById("edit-item-valor")?.value);
+      const garantiaDias = Math.max(0, parseInt(document.getElementById("edit-item-garantia")?.value, 10) || 0);
+      const detalhes = document.getElementById("edit-item-obs")?.value.trim() || "";
+      if (!nome) return alert("Informe o nome do serviço ou peça.");
+
+      editItensTemp.push(normalizarItemDePatio({ nome, qtdPeca, valorPeca, garantiaDias, detalhes }, hojeISO()));
+      document.getElementById("edit-item-nome").value = "";
+      document.getElementById("edit-item-qtd").value = "1";
+      document.getElementById("edit-item-valor").value = "";
+      document.getElementById("edit-item-garantia").value = "90";
+      document.getElementById("edit-item-obs").value = "";
+      renderItensModalEdicao();
+    }
+
+    function removerItemModalEdicao(i) {
+      editItensTemp.splice(i, 1);
+      renderItensModalEdicao();
+    }
+
+    function renderItensModalEdicao() {
+      const box = document.getElementById("edit-lista-itens");
+      if (!box) return;
+      if (!editItensTemp.length) {
+        box.textContent = "Nenhum item na lista.";
+        return;
+      }
+      box.innerHTML = editItensTemp.map((s, i) => `
+        <div class="item-line">
+          <div>
+            <b>${escapeHtml(s.nome)}</b>${escapeHtml(formatarDetalheOleo(s))} — Qtd Peça: <b>${s.qtdPeca}</b> | Valor Peça: <b>${formatBRL(s.valorPeca)}</b> | Subtotal: <b>${formatBRL(s.qtdPeca * s.valorPeca)}</b> | Garantia: <b>${s.garantiaDias}d</b>
+            ${s.detalhes ? `<br><span class="os-meta">Obs: ${escapeHtml(s.detalhes)}</span>` : ""}
+          </div>
+          <button type="button" class="btn btn-danger" onclick="removerItemModalEdicao(${i})">Remover</button>
+        </div>
+      `).join("");
     }
 
     function fecharTelaEdicao() {
@@ -6022,101 +6395,118 @@
       if (tipo === "oleo") {
         state.tiposOleo = editOleoTiposTemp.length ? [...editOleoTiposTemp] : [...TIPOS_OLEO_PADRAO];
         state.marcasOleo = editOleoMarcasTemp.length ? [...editOleoMarcasTemp] : [...MARCAS_OLEO_PADRAO];
+        fecharTelaEdicao();
+        await saveState(false);
         atualizarBlocoOleoNovaOS(
           document.getElementById("serv-oleo-tipo")?.value || "",
           document.getElementById("serv-oleo-marca")?.value || ""
         );
-        await saveState(false);
-      } else if (tipo === "oficina") {
-        state.config.nomeOficina = document.getElementById("edit-cfg-nome").value.trim() || window.sessaoOficina.nomeOficina || "NEXUS OFICINA";
-        state.config.foneOficina = document.getElementById("edit-cfg-fone").value.trim();
-        state.config.enderecoOficina = document.getElementById("edit-cfg-end").value.trim();
+        alert("Tipos e marcas de óleo atualizados!");
+        return;
+      }
+
+      if (tipo === "oficina") {
+        const nomeDigitado = document.getElementById("edit-ofic-nome").value.trim();
+        state.config.nomeOficina = nomeDigitado || state.config.nomeOficina || window.sessaoOficina.nomeOficina || "NEXUS OFICINA";
+        state.config.foneOficina = document.getElementById("edit-ofic-fone").value.trim();
+        state.config.enderecoOficina = document.getElementById("edit-ofic-end").value.trim();
+        if (window.sessaoOficina.ativa && window.sessaoOficina.idOficina) {
+          window.sessaoOficina.nomeOficina = state.config.nomeOficina;
+          try {
+            await db.collection("oficinas").doc(window.sessaoOficina.idOficina).set({
+              nome: state.config.nomeOficina
+            }, { merge: true });
+          } catch {}
+        }
         aplicarMarcaOficina();
-        await saveState(false);
-        renderizarConfiguracoes();
       } else if (tipo === "cor") {
-        const hex = document.getElementById("edit-cor-hex").value.trim();
-        if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
+        const cor = document.getElementById("edit-cor-hex").value.trim();
+        if (!/^#[0-9a-fA-F]{6}$/.test(cor)) {
           return alert("Digite uma cor válida no formato #RRGGBB (ex.: #f97316).");
         }
-        aplicarCor(hex);
-        renderizarConfiguracoes();
+        aplicarCor(cor);
       } else if (tipo === "cliente") {
-        const c = state.clientes[idx];
+        const c = normalizarClienteCadastro(state.clientes[idx]);
         if (!c) return;
-        const modeloAtual = document.getElementById("edit-cli-modelo").value.trim() || c.modelo;
-        const veiculoSplit = separarVeiculoEModelo(c.veiculo || "", modeloAtual);
+        const nome = document.getElementById("edit-cli-nome").value.trim();
+        const modelo = document.getElementById("edit-cli-modelo").value.trim();
+        const placa = document.getElementById("edit-cli-placa").value.trim().toUpperCase();
+        if (!nome || !modelo || !placa) return alert("Preencha Cliente, Veículo / Modelo e Placa.");
+
+        const veiculoSplit = separarVeiculoEModelo(c.veiculo || "", modelo);
         state.clientes[idx] = normalizarClienteCadastro({
           ...c,
-          cliente: document.getElementById("edit-cli-nome").value.trim() || c.cliente,
+          cliente: nome,
           whatsapp: document.getElementById("edit-cli-wa").value.trim() || "-",
           cpf: document.getElementById("edit-cli-cpf").value.trim() || "-",
           email: document.getElementById("edit-cli-email").value.trim() || "-",
+          endereco: document.getElementById("edit-cli-end").value.trim() || "-",
           veiculo: veiculoSplit.veiculo,
-          modelo: modeloAtual,
-          placa: (document.getElementById("edit-cli-placa").value.trim() || c.placa || "").toUpperCase(),
+          modelo,
+          placa,
           ano: document.getElementById("edit-cli-ano").value.trim(),
           cor: document.getElementById("edit-cli-cor").value.trim() || "-",
           km: document.getElementById("edit-cli-km").value.trim() || "-",
-          endereco: document.getElementById("edit-cli-end").value.trim() || "-",
           obs: document.getElementById("edit-cli-obs").value.trim()
         });
-        await saveState(false);
-        renderizarClientes();
-        renderizarListaEditarDados();
-        popularAtalhosNovaOS();
       } else if (tipo === "patio") {
         const v = state.patio[idx];
         if (!v) return;
-        const baseISO = dataBrParaISO(v.dataEntrada) || hojeISO();
-        const itensAtualizados = (editItensTemp.length
-          ? editItensTemp
-          : [{ nome: "Serviço Geral", qtdPeca: 1, valorPeca: 0, garantiaDias: 90, detalhes: "", oleoTipo: "", oleoMarca: "" }]
-        ).map(i => normalizarItemDePatio(i, baseISO));
+        const cliente = document.getElementById("edit-pat-cliente").value.trim();
+        const modelo = document.getElementById("edit-pat-modelo").value.trim();
+        const placa = document.getElementById("edit-pat-placa").value.trim().toUpperCase();
+        if (!cliente || !modelo || !placa) return alert("Preencha Cliente, Veículo / Modelo e Placa.");
 
-        const atualizado = sincronizarCamposItensNoVeiculo({
-          ...v,
-          cliente: document.getElementById("edit-pat-cliente").value.trim() || v.cliente,
-          whatsapp: document.getElementById("edit-pat-wa").value.trim(),
-          modelo: document.getElementById("edit-pat-modelo").value.trim() || v.modelo,
-          ano: document.getElementById("edit-pat-ano").value.trim(),
-          placa: (document.getElementById("edit-pat-placa").value.trim() || v.placa).toUpperCase(),
-          km: document.getElementById("edit-pat-km").value.trim(),
-          maoDeObraGeral: parseBRL(document.getElementById("edit-pat-mo").value),
-          obsMecanico: document.getElementById("edit-pat-obs-mec").value.trim(),
-          itens: itensAtualizados,
-          servicosAtuais: itensAtualizados,
-          itens_json: JSON.stringify(itensAtualizados),
-          servicos_json: JSON.stringify(itensAtualizados)
-        });
-        state.patio[idx] = atualizado;
-        sincronizarClienteNoCadastro(atualizado);
-        registrarPreventivasDaOS(atualizado, baseISO);
-        await saveState(false);
-        renderizarPatio();
-        renderizarMonitoramentoPreventivas();
-        atualizarBadges();
+        const itensAtualizados = editItensTemp.length
+          ? editItensTemp.map(i => normalizarItemDePatio(i, dataBrParaISO(v.dataEntrada) || hojeISO()))
+          : [normalizarItemDePatio({ nome: "Serviço Geral", qtdPeca: 1, valorPeca: 0, garantiaDias: 90, detalhes: "" }, dataBrParaISO(v.dataEntrada) || hojeISO())];
+
+        const moAtualizada = parseBRL(document.getElementById("edit-pat-mo")?.value);
+
+        v.cliente = cliente;
+        v.whatsapp = document.getElementById("edit-pat-wa").value.trim();
+        v.modelo = modelo;
+        v.ano = document.getElementById("edit-pat-ano").value.trim();
+        v.placa = placa;
+        v.km = document.getElementById("edit-pat-km").value.trim();
+        v.maoDeObraGeral = moAtualizada;
+        v.obsMecanico = document.getElementById("edit-pat-obs").value.trim();
+        v.itens = itensAtualizados;
+        v.servicosAtuais = itensAtualizados;
+        v.itens_json = JSON.stringify(itensAtualizados);
+        v.servicos_json = JSON.stringify(itensAtualizados);
+        sincronizarClienteNoCadastro(v);
       }
 
       fecharTelaEdicao();
+      await saveState(true);
+    }
+
+    /* ==================== BAIXA, PDF E WHATSAPP ==================== */
+    function popularSelectPagamentosModal() {
+      const sel = document.getElementById("modal-pagamento");
+      if (!sel) return;
+      const ativos = state.pagamentos.filter(p => p.ativo);
+      const lista = ativos.length ? ativos : [{ nome: "PIX", ativo: true }];
+      sel.innerHTML = lista.map(p => `<option value="${escapeHtml(p.nome)}">${escapeHtml(p.nome)}</option>`).join("");
     }
 
     function abrirModalBaixa(idx) {
-      const v = enriquecerDadosComCadastroCliente(sincronizarCamposItensNoVeiculo({ ...state.patio[idx] }));
-      if (!v) return;
+      const vBruto = state.patio[idx];
+      if (!vBruto) return;
+      const v = enriquecerDadosComCadastroCliente(sincronizarCamposItensNoVeiculo({ ...vBruto }));
       const totais = calcularTotaisOS(v);
       baixaCtx = { idx, veiculo: v, totais };
 
-      const sel = document.getElementById("modal-pagamento");
-      const ativos = state.pagamentos.filter(p => p.ativo);
-      const listaPgto = ativos.length ? ativos : [{ nome: "PIX" }, { nome: "Dinheiro" }];
-      sel.innerHTML = listaPgto.map(p => `<option value="${escapeHtml(p.nome)}">${escapeHtml(p.nome)}</option>`).join("");
-
-      document.getElementById("modal-info").innerHTML = `
-        <b>Cliente:</b> ${escapeHtml(v.cliente)} • <b>Veículo:</b> ${escapeHtml(v.modelo)} (${escapeHtml(v.placa)})<br/>
-        <b>Peças:</b> ${formatBRL(totais.totalItens)} • <b>Mão de Obra:</b> ${formatBRL(totais.maoDeObra)}<br/>
-        <b>Total do Serviço:</b> <span style="color:#34d399;font-weight:800;">${formatBRL(totais.totalGeral)}</span>
-      `;
+      popularSelectPagamentosModal();
+      const info = document.getElementById("modal-info");
+      if (info) {
+        info.innerHTML = `
+          <b>${escapeHtml(v.modelo)}</b> (${escapeHtml(v.placa)}) — Cliente: <b>${escapeHtml(v.cliente)}</b><br/>
+          Peças: <b>${formatBRL(totais.totalItens)}</b> • Mão de Obra: <b>${formatBRL(totais.maoDeObra)}</b><br/>
+          Total do Serviço: <b style="color:#34d399;font-size:15px;">${formatBRL(totais.totalGeral)}</b>
+        `;
+      }
       document.getElementById("modal-baixa")?.classList.add("open");
     }
 
@@ -6126,277 +6516,243 @@
     }
 
     function formatarTelefoneWhatsApp(fone) {
-      const digitos = String(fone || "").replace(/\D/g, "");
+      let digitos = String(fone || "").replace(/\D/g, "");
       if (!digitos) return "";
-      if (digitos.startsWith("55") && digitos.length >= 12) return digitos;
-      return `55${digitos}`;
+      if (digitos.length <= 11 && !digitos.startsWith("55")) {
+        digitos = "55" + digitos;
+      }
+      return digitos;
     }
 
     function montarMensagemWhatsApp(dados) {
-      const oficina = state.config.nomeOficina || window.sessaoOficina.nomeOficina || "NEXUS OFICINA";
+      const oficina = (state.config.nomeOficina || window.sessaoOficina.nomeOficina || "NEXUS OFICINA").toUpperCase();
+      const ehOrcamento = dados.tipoDocumento === "ORCAMENTO";
       const totais = dados.totais || calcularTotaisOS(dados);
       const itens = obterItensDoVeiculoPatio(dados);
-      const ehOrcamento = dados.tipoDocumento === "ORCAMENTO";
-      const dataDoc = dados.dataSaida || dados.dataGeracao || dataISOParaBr(dados.dataSaidaISO || hojeISO());
-      const horaDoc = dados.horaSaida || dados.horaGeracao || "";
+      const dataSaidaISO = dados.dataSaidaISO || hojeISO();
 
-      const titulo = ehOrcamento
-        ? `📋 *ORÇAMENTO — ${oficina.toUpperCase()}*`
-        : `✅ *COMPROVANTE DE SERVIÇO — ${oficina.toUpperCase()}*`;
+      const tituloDoc = ehOrcamento
+        ? `📋 *ORÇAMENTO — ${oficina}*`
+        : `✅ *COMPROVANTE DE SERVIÇO — ${oficina}*`;
+
+      const saudacao = ehOrcamento
+        ? `Olá *${dados.cliente}*! Segue o orçamento detalhado para o seu veículo *${dados.modelo}*${dados.ano ? ` (${dados.ano})` : ""} — Placa *${dados.placa}*.`
+        : `Olá *${dados.cliente}*! O serviço do seu veículo *${dados.modelo}*${dados.ano ? ` (${dados.ano})` : ""} — Placa *${dados.placa}* foi concluído e liberado.`;
 
       const linhas = [
-        titulo,
-        `📅 *Data:* ${dataDoc}${horaDoc ? ` às ${horaDoc}` : ""}`,
+        tituloDoc,
         "",
-        "────────────────────",
-        "👤 *DADOS DO CLIENTE E VEÍCULO*",
-        "────────────────────",
-        `• *Cliente:* ${dados.cliente || "-"}`,
-        `• *Veículo:* ${dados.modelo || "-"}${dados.ano ? ` (${dados.ano})` : ""}`,
-        `• *Placa:* ${dados.placa || "-"}`,
-        `• *KM Atual:* ${dados.km || "-"}`
+        saudacao,
+        ""
       ];
 
       if (!ehOrcamento && dados.pagamento) {
-        linhas.push(`• *Forma de Pagamento:* ${dados.pagamento}`);
+        linhas.push(`💳 *Forma de pagamento:* ${dados.pagamento}`);
+      }
+      if (dados.km) {
+        linhas.push(`🛣️ *KM registrado:* ${dados.km}`);
+      }
+      linhas.push(`🔩 *Total em peças/itens:* ${formatBRL(totais.totalItens)}`);
+      linhas.push(`🛠️ *Mão de obra:* ${formatBRL(totais.maoDeObra)}`);
+      linhas.push(`💰 *Total geral:* *${formatBRL(totais.totalGeral)}*`);
+
+      if (itens.length) {
+        linhas.push("", "🧾 *Serviços e Peças:*");
+        itens.forEach(s => {
+          const qtd = Math.max(1, parseInt(s.qtdPeca || 1, 10) || 1);
+          const valUnit = parseBRL(s.valorPeca);
+          const sub = qtd * valUnit;
+          const g = calcularGarantiaItem(s.dataBaseGarantiaISO || dataSaidaISO, s.garantiaDias);
+          const garTxt = g.temGarantia
+            ? ` | Garantia: ${g.diasGarantia}d (até ${dataISOParaBr(g.dataVencimentoISO)})`
+            : "";
+          const infoOleo = formatarDetalheOleo(s);
+          linhas.push(`• ${s.nome}${infoOleo} — ${qtd}x ${formatBRL(valUnit)} = ${formatBRL(sub)}${garTxt}`);
+        });
       }
 
-      linhas.push(
-        "",
-        "────────────────────",
-        "🛠️ *SERVIÇOS E PEÇAS*",
-        "────────────────────"
-      );
-
-      itens.forEach((s, i) => {
-        const qtd = Math.max(1, parseInt(s.qtdPeca || 1, 10) || 1);
-        const valUnit = parseBRL(s.valorPeca);
-        const sub = qtd * valUnit;
-        const infoOleo = formatarDetalheOleo(s);
-        const garTxt = s.garantiaDias > 0 ? `🛡️ *Garantia:* ${s.garantiaDias} dias` : "🛡️ *Garantia:* Sem garantia";
-
-        linhas.push(
-          "",
-          `*${i + 1}. ${s.nome}*${infoOleo}`,
-          `• *Quantidade:* ${qtd}x ${formatBRL(valUnit)}`,
-          `• *Subtotal:* *${formatBRL(sub)}*`,
-          `• ${garTxt}`
-        );
-
-        if (s.detalhes) {
-          linhas.push(`• *Observação:* ${s.detalhes}`);
-        }
-      });
-
-      linhas.push(
-        "",
-        "────────────────────",
-        "💰 *RESUMO DE VALORES*",
-        "────────────────────",
-        `• *Total em Peças:* ${formatBRL(totais.totalItens)}`,
-        `• *Mão de Obra:* ${formatBRL(totais.maoDeObra)}`,
-        `• *TOTAL GERAL:* *${formatBRL(totais.totalGeral)}*`
-      );
-
       if (dados.obsMecanico) {
-        linhas.push(
-          "",
-          "────────────────────",
-          "⚠️ *OBSERVAÇÃO DO MECÂNICO*",
-          "────────────────────",
-          `_${dados.obsMecanico}_`
-        );
+        linhas.push("", `⚠️ *Observação do Mecânico:* ${dados.obsMecanico}`);
+      }
+
+      const prevs = obterPreventivasDoVeiculo(dados.placa, dados.modelo);
+      if (prevs.length) {
+        linhas.push("", "⏱️ *Próximas Preventivas:*");
+        prevs.forEach(p => {
+          const kmTxt = p.proximoKm ? `${Number(p.proximoKm).toLocaleString("pt-BR")} km` : "A definir";
+          const dtTxt = p.proximaDataISO ? dataISOParaBr(p.proximaDataISO) : "A definir";
+          linhas.push(`• ${p.servico}${formatarDetalheOleo(p)}: ${kmTxt} • ${dtTxt}`);
+        });
       }
 
       if (state.config.foneOficina || state.config.enderecoOficina) {
-        linhas.push(
-          "",
-          "────────────────────",
-          "📍 *CONTATO DA OFICINA*",
-          "────────────────────"
-        );
-        if (state.config.foneOficina) linhas.push(`• *Telefone / WhatsApp:* ${state.config.foneOficina}`);
-        if (state.config.enderecoOficina) linhas.push(`• *Endereço:* ${state.config.enderecoOficina}`);
+        linhas.push("");
+        if (state.config.foneOficina) linhas.push(`📞 *Telefone:* ${state.config.foneOficina}`);
+        if (state.config.enderecoOficina) linhas.push(`📍 *Endereço:* ${state.config.enderecoOficina}`);
       }
 
-      linhas.push(
-        "",
-        "────────────────────",
-        ehOrcamento
-          ? "🙏 *Agradecemos o contato!*\nQualquer dúvida ou para aprovar o orçamento, estamos à disposição."
-          : "🙏 *Agradecemos a preferência e confiança!*\nQualquer dúvida sobre o serviço ou garantia, estamos à disposição."
-      );
-
+      linhas.push("", "Agradecemos pela preferência!");
       return linhas.join("\n");
-    }
-    function hexToRgb(hex, fallback = [249, 115, 22]) {
-      const m = String(hex || "").trim().match(/^#?([0-9a-fA-F]{6})$/);
-      if (!m) return fallback;
-      const num = parseInt(m[1], 16);
-      return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
     }
 
     function gerarPdfComprovante(dados) {
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF({ unit: "mm", format: "a4" });
-      const oficina = state.config.nomeOficina || window.sessaoOficina.nomeOficina || "NEXUS OFICINA";
+      const ehOrcamento = dados.tipoDocumento === "ORCAMENTO";
       const totais = dados.totais || calcularTotaisOS(dados);
       const itens = obterItensDoVeiculoPatio(dados);
-      const ehOrcamento = dados.tipoDocumento === "ORCAMENTO";
-      const dataDoc = dados.dataSaida || dados.dataGeracao || dataISOParaBr(dados.dataSaidaISO || hojeISO());
-      const horaDoc = dados.horaSaida || dados.horaGeracao || "";
+      const dataSaidaISO = dados.dataSaidaISO || hojeISO();
 
-      const [pr, pg, pb] = hexToRgb(state.config?.corSistema || "#f97316");
-      const pageW = 210;
-      const marginX = 14;
-      const contentW = pageW - marginX * 2;
+      const oficinaNome = (state.config.nomeOficina || window.sessaoOficina.nomeOficina || "NEXUS OFICINA").toUpperCase();
+      const oficinaFone = state.config.foneOficina || "";
+      const oficinaEnd = state.config.enderecoOficina || "";
+      const corHex = state.config.corSistema || "#f97316";
+      const r = parseInt(corHex.slice(1, 3), 16) || 249;
+      const g = parseInt(corHex.slice(3, 5), 16) || 115;
+      const b = parseInt(corHex.slice(5, 7), 16) || 22;
 
-      // Cabeçalho totalmente BRANCO com moldura e faixa de destaque na cor do sistema
-      doc.setFillColor(255, 255, 255);
-      doc.rect(0, 0, pageW, 44, "F");
+      doc.setFillColor(15, 23, 42);
+      doc.rect(0, 0, 210, 34, "F");
+      doc.setFillColor(r, g, b);
+      doc.rect(0, 34, 210, 2.5, "F");
 
-      doc.setDrawColor(203, 213, 225);
-      doc.setLineWidth(0.4);
-      doc.rect(marginX, 8, contentW, 28, "S");
-
-      // Faixa lateral de destaque na cor do sistema dentro do cabeçalho branco
-      doc.setFillColor(pr, pg, pb);
-      doc.rect(marginX, 8, 3.5, 28, "F");
-
-      // Linha inferior do cabeçalho branco
-      doc.setDrawColor(pr, pg, pb);
-      doc.setLineWidth(1.1);
-      doc.line(marginX, 38.5, pageW - marginX, 38.5);
-
-      let textStartX = marginX + 8;
-
-      if (state.config?.logoDataUrl) {
+      let textX = 14;
+      if (state.config.logoDataUrl) {
         try {
-          const fmt = state.config.logoDataUrl.includes("image/png") ? "PNG" : "JPEG";
-          doc.addImage(state.config.logoDataUrl, fmt, marginX + 7, 11.5, 21, 21);
-          textStartX = marginX + 32;
+          const formato = state.config.logoDataUrl.includes("image/png") ? "PNG" : "JPEG";
+          doc.addImage(state.config.logoDataUrl, formato, 14, 6, 22, 22);
+          textX = 40;
         } catch {}
       }
 
-      doc.setTextColor(15, 23, 42);
+      doc.setTextColor(255, 255, 255);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(15);
-      doc.text(String(oficina).toUpperCase(), textStartX, 17.5);
+      doc.text(oficinaNome, textX, 14);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      const subLinha = [oficinaFone ? `Tel: ${oficinaFone}` : "", oficinaEnd ? oficinaEnd : ""].filter(Boolean).join("  |  ");
+      if (subLinha) doc.text(subLinha.slice(0, 95), textX, 21);
 
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(9.5);
-      doc.setTextColor(pr, pg, pb);
       doc.text(
-        ehOrcamento ? "ORÇAMENTO DE SERVIÇOS E PEÇAS" : "COMPROVANTE DE ENTREGA E SERVIÇO",
-        textStartX,
-        23.5
+        ehOrcamento
+          ? `ORÇAMENTO — Emitido em: ${dados.dataGeracao || dataISOParaBr(dataSaidaISO)} ${dados.horaGeracao || ""}`
+          : `COMPROVANTE DE SAÍDA — Data: ${dados.dataSaida || dataISOParaBr(dataSaidaISO)} ${dados.horaSaida || ""}`,
+        textX,
+        28
       );
 
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8.5);
-      doc.setTextColor(71, 85, 105);
-      const infoOficinaLinhas = [];
-      if (state.config.foneOficina) infoOficinaLinhas.push(`Tel/WhatsApp: ${state.config.foneOficina}`);
-      if (state.config.enderecoOficina) infoOficinaLinhas.push(`End.: ${state.config.enderecoOficina}`);
-      if (infoOficinaLinhas.length) {
-        doc.text(infoOficinaLinhas.join("  •  "), textStartX, 29.5, { maxWidth: contentW - (textStartX - marginX) - 6 });
-      }
-
-      // Selo de data/hora à direita no cabeçalho branco
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(30, 41, 59);
-      doc.text(`Data: ${dataDoc}`, pageW - marginX - 4, 16.5, { align: "right" });
-      if (horaDoc) {
-        doc.setFont("helvetica", "normal");
-        doc.text(`Hora: ${horaDoc}`, pageW - marginX - 4, 22, { align: "right" });
-      }
-
-      let y = 48;
-
+      let y = 46;
       doc.setTextColor(20, 20, 20);
-      doc.setFontSize(10.5);
       doc.setFont("helvetica", "bold");
-      doc.text("DADOS DO CLIENTE E DO VEÍCULO", marginX, y);
-      y += 6;
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
-      doc.text(`Cliente: ${dados.cliente || "-"}`, marginX, y);
-      doc.text(`WhatsApp: ${dados.whatsapp || "-"}`, 115, y);
-      y += 5.5;
-      doc.text(`Veículo: ${dados.modelo || "-"} ${dados.ano ? `(${dados.ano})` : ""}`, marginX, y);
-      doc.text(`Placa: ${dados.placa || "-"} ${dados.km ? `| KM: ${dados.km}` : ""}`, 115, y);
-      y += 5.5;
-      if (!ehOrcamento && dados.pagamento) {
-        doc.text(`Forma de Pagamento: ${dados.pagamento}`, marginX, y);
-        y += 6;
-      }
-
-      doc.setDrawColor(210, 214, 220);
-      doc.line(marginX, y, pageW - marginX, y);
-      y += 6;
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(10.5);
-      doc.text("SERVIÇOS E PEÇAS", marginX, y);
-      y += 6;
-
-      doc.setFontSize(9);
-      itens.forEach((s, i) => {
-        if (y > 262) {
-          doc.addPage();
-          y = 18;
-        }
-        const qtd = Math.max(1, parseInt(s.qtdPeca || 1, 10) || 1);
-        const valUnit = parseBRL(s.valorPeca);
-        const sub = qtd * valUnit;
-        const infoOleo = formatarDetalheOleo(s);
-        doc.setFont("helvetica", "bold");
-        doc.text(`${i + 1}. ${s.nome}${infoOleo}`, marginX, y);
-        doc.setFont("helvetica", "normal");
-        doc.text(`Qtd: ${qtd} | Unit: ${formatBRL(valUnit)} | Subtotal: ${formatBRL(sub)} | Garantia: ${s.garantiaDias}d`, marginX + 3, y + 4.5);
-        y += 9.5;
-        if (s.detalhes) {
-          doc.text(`Obs: ${s.detalhes}`, marginX + 3, y);
-          y += 5;
-        }
-      });
-
-      y += 2;
-      doc.setDrawColor(210, 214, 220);
-      doc.line(marginX, y, pageW - marginX, y);
+      doc.setFontSize(11);
+      doc.text("DADOS DO CLIENTE E VEÍCULO", 14, y);
       y += 6;
 
       doc.setFont("helvetica", "normal");
       doc.setFontSize(10);
-      doc.text(`Total em Peças/Itens: ${formatBRL(totais.totalItens)}`, marginX, y);
+      doc.text(`Cliente: ${dados.cliente || "-"}   |   WhatsApp: ${dados.whatsapp || "-"}`, 14, y);
       y += 5.5;
-      doc.text(`Mão de Obra: ${formatBRL(totais.maoDeObra)}`, marginX, y);
-      y += 7;
+      doc.text(`Veículo: ${dados.modelo || "-"} ${dados.ano ? `(${dados.ano})` : ""}   |   Placa: ${dados.placa || "-"}   |   KM: ${dados.km || "-"}`, 14, y);
+      y += 5.5;
+      if (!ehOrcamento && dados.pagamento) {
+        doc.text(`Forma de Pagamento: ${dados.pagamento}`, 14, y);
+        y += 6.5;
+      } else {
+        y += 1.5;
+      }
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11);
+      doc.text("SERVIÇOS, PEÇAS E GARANTIAS", 14, y);
+      y += 6;
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.5);
+      itens.forEach((s) => {
+        if (y > 255) {
+          doc.addPage();
+          y = 20;
+        }
+        const qtd = Math.max(1, parseInt(s.qtdPeca || 1, 10) || 1);
+        const valUnit = parseBRL(s.valorPeca);
+        const sub = qtd * valUnit;
+        const gar = calcularGarantiaItem(s.dataBaseGarantiaISO || dataSaidaISO, s.garantiaDias);
+        const garTxt = gar.temGarantia
+          ? `Garantia: ${gar.diasGarantia}d (até ${dataISOParaBr(gar.dataVencimentoISO)})`
+          : "Sem garantia";
+        const infoOleo = formatarDetalheOleo(s);
+
+        doc.setFont("helvetica", "bold");
+        doc.text(`• ${s.nome}${infoOleo} — ${qtd}x ${formatBRL(valUnit)} = ${formatBRL(sub)}`, 14, y);
+        y += 4.8;
+        doc.setFont("helvetica", "normal");
+        doc.text(`  ${garTxt}${s.detalhes ? ` | Obs: ${s.detalhes}` : ""}`, 14, y);
+        y += 6;
+      });
+
+      y += 2;
+      if (y > 245) {
+        doc.addPage();
+        y = 20;
+      }
+      doc.setDrawColor(200, 200, 200);
+      doc.line(14, y, 196, y);
+      y += 6;
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.text(`Total Peças / Itens: ${formatBRL(totais.totalItens)}`, 14, y);
+      y += 5.5;
+      doc.text(`Mão de Obra: ${formatBRL(totais.maoDeObra)}`, 14, y);
+      y += 6.5;
+
       doc.setFont("helvetica", "bold");
       doc.setFontSize(12);
-      doc.text(`TOTAL GERAL: ${formatBRL(totais.totalGeral)}`, marginX, y);
+      doc.text(`TOTAL GERAL: ${formatBRL(totais.totalGeral)}`, 14, y);
       y += 8;
 
       if (dados.obsMecanico) {
-        if (y > 258) {
+        if (y > 250) {
           doc.addPage();
-          y = 18;
+          y = 20;
         }
         doc.setFont("helvetica", "bold");
         doc.setFontSize(10);
-        doc.text("OBSERVAÇÃO DO MECÂNICO (AVISO AO CLIENTE):", marginX, y);
+        doc.text("OBSERVAÇÃO DO MECÂNICO:", 14, y);
         y += 5;
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(9.5);
-        const linhasObs = doc.splitTextToSize(dados.obsMecanico, contentW);
-        doc.text(linhasObs, marginX, y);
+        const linhasObs = doc.splitTextToSize(String(dados.obsMecanico), 180);
+        doc.text(linhasObs, 14, y);
+        y += linhasObs.length * 5 + 4;
       }
 
-      const prefixoArq = ehOrcamento ? "Orcamento" : "Comprovante";
+      const prevs = obterPreventivasDoVeiculo(dados.placa, dados.modelo);
+      if (prevs.length) {
+        if (y > 250) {
+          doc.addPage();
+          y = 20;
+        }
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(10);
+        doc.text("PRÓXIMAS PREVENTIVAS MONITORADAS:", 14, y);
+        y += 5.5;
+        doc.setFont("helvetica", "normal");
+        prevs.forEach(p => {
+          const kmTxt = p.proximoKm ? `${Number(p.proximoKm).toLocaleString("pt-BR")} km` : "A definir";
+          const dtTxt = p.proximaDataISO ? dataISOParaBr(p.proximaDataISO) : "A definir";
+          doc.text(`• ${p.servico}${formatarDetalheOleo(p)}: Próxima em ${kmTxt} ou ${dtTxt}`, 14, y);
+          y += 5;
+        });
+      }
+
+      const prefixoArq = ehOrcamento ? "Orcamento" : "Saida";
       const placaLimpa = (dados.placa || "VEICULO").replace(/[^A-Za-z0-9]/g, "");
-      const fileName = `${prefixoArq}_${placaLimpa}_${hojeISO()}.pdf`;
+      const dataLimpa = dataSaidaISO.replace(/-/g, "");
+      const fileName = `${prefixoArq}_${placaLimpa}_${dataLimpa}.pdf`;
+
       return { doc, fileName };
     }
 
@@ -6412,87 +6768,101 @@
         const dataSaidaStr = agora.toLocaleDateString("pt-BR");
         const horaSaidaStr = agora.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
         const dataSaidaISO = hojeISO();
-        const itensComGarantia = obterItensDoVeiculoPatio(veiculo).map(s => {
-          const g = calcularGarantiaItem(dataSaidaISO, s.garantiaDias);
+        const itens = obterItensDoVeiculoPatio(veiculo).map(i => normalizarItemDePatio(i, dataSaidaISO));
+
+        const itensComGarantia = itens.map(s => {
+          const garantiaInfo = calcularGarantiaItem(dataSaidaISO, s.garantiaDias);
           return {
             ...s,
             dataBaseGarantiaISO: dataSaidaISO,
-            garantiaInfo: g
+            garantiaInfo
           };
         });
 
         const registroSaida = {
-          id: "SAIDA_" + Date.now(),
-          tipoEvento: "SAIDA_BAIXA",
-          cliente: veiculo.cliente,
-          whatsapp: veiculo.whatsapp || "",
-          modelo: veiculo.modelo,
-          ano: veiculo.ano || "",
-          placa: veiculo.placa,
-          km: veiculo.km || "",
-          obsMecanico: veiculo.obsMecanico || "",
+          ...veiculo,
+          tipoDocumento: "COMPROVANTE_SAIDA",
           itens: itensComGarantia,
           servicosAtuais: itensComGarantia,
           itens_json: JSON.stringify(itensComGarantia),
           maoDeObraGeral: totais.maoDeObra,
-          dataEntrada: veiculo.dataEntrada || dataSaidaStr,
-          horaEntrada: veiculo.horaEntrada || "",
+          totais,
+          pagamento,
           dataSaida: dataSaidaStr,
           horaSaida: horaSaidaStr,
           dataSaidaISO,
           dataEventoISO: dataSaidaISO,
           dataEventoBR: dataSaidaStr,
           horaEvento: horaSaidaStr,
-          pagamento,
-          total: totais.totalGeral
+          tipoEvento: "SAIDA_BAIXA"
         };
 
-        state.historico.unshift(registroSaida);
-        sincronizarClienteNoCadastro(veiculo);
         registrarPreventivasDaOS(veiculo, dataSaidaISO);
-        state.patio.splice(idx, 1);
+        sincronizarClienteNoCadastro(veiculo);
 
+        const histIdx = state.historico.findIndex(
+          h =>
+            (h.id && veiculo.id && h.id === veiculo.id) ||
+            ((h.placa || "").toUpperCase() === (veiculo.placa || "").toUpperCase() &&
+              h.dataEntrada === veiculo.dataEntrada &&
+              h.pagamento === "Aguardando Saída")
+        );
+
+        if (histIdx >= 0) {
+          state.historico[histIdx] = {
+            ...state.historico[histIdx],
+            ...registroSaida
+          };
+        } else {
+          state.historico.unshift({
+            id: "HIST_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+            ...registroSaida
+          });
+        }
+
+        state.patio.splice(idx, 1);
         fecharModalBaixa();
         await saveState(true);
 
-        const payloadComprovante = {
-          ...registroSaida,
-          tipoDocumento: "COMPROVANTE",
-          totais
-        };
-
-        const { doc, fileName } = gerarPdfComprovante(payloadComprovante);
-        await salvarPdfNaPastaSaidas(doc, fileName);
+        const { doc, fileName } = gerarPdfComprovante(registroSaida);
+        const resPdf = await salvarPdfNaPastaSaidas(doc, fileName);
 
         const foneWa = formatarTelefoneWhatsApp(veiculo.whatsapp);
-        const msgWa = montarMensagemWhatsApp(payloadComprovante);
+        const msgWa = montarMensagemWhatsApp(registroSaida);
         const waUrl = foneWa
           ? `https://wa.me/${foneWa}?text=${encodeURIComponent(msgWa)}`
           : `https://wa.me/?text=${encodeURIComponent(msgWa)}`;
 
         window.open(waUrl, "_blank", "noopener,noreferrer");
+
+        if (resPdf.salvoNaPasta) {
+          alert(`Baixa concluída! PDF "${fileName}" salvo na pasta de saídas (${PASTA_SAIDAS_ALVO}) e WhatsApp aberto.`);
+        } else {
+          alert(`Baixa concluída! PDF "${fileName}" baixado e WhatsApp aberto.`);
+        }
       } finally {
         if (btn) btn.disabled = false;
       }
     }
 
-    async function atualizarPainel(exibirAlertaAtualizacao = false) {
+    async function atualizarPainel(exibirAviso = false) {
       aplicarCor(state.config?.corSistema || "#f97316");
       aplicarMarcaOficina();
       atualizarBadges();
       renderizarPatio();
+      popularAtalhosNovaOS();
+      atualizarBlocoOleoNovaOS(
+        document.getElementById("serv-oleo-tipo")?.value || "",
+        document.getElementById("serv-oleo-marca")?.value || ""
+      );
       renderizarOrcamentosGerados();
       renderizarMonitoramentoPreventivas();
       renderizarClientes();
       renderizarHistorico();
-      if (document.getElementById("screen-financeiro")?.classList.contains("active")) {
-        renderizarFinanceiro();
-      }
+      renderizarFinanceiro();
       renderizarConfiguracoes();
-      popularAtalhosNovaOS();
-      atualizarBlocoOleoNovaOS();
 
-      if (exibirAlertaAtualizacao && window.sessaoOficina.ativa) {
+      if (exibirAviso && window.sessaoOficina.ativa) {
         await verificarAtualizacaoVersao(true);
       }
     }
@@ -6503,7 +6873,12 @@
       }
     });
 
-    renderServicosTemp();
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+
     atualizarPainel(false);
   </script>
 </body>
