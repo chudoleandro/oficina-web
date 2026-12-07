@@ -6611,10 +6611,12 @@
       const g = parseInt(corHex.slice(3, 5), 16) || 115;
       const b = parseInt(corHex.slice(5, 7), 16) || 22;
 
-      doc.setFillColor(15, 23, 42);
+      doc.setFillColor(255, 255, 255);
       doc.rect(0, 0, 210, 34, "F");
       doc.setFillColor(r, g, b);
       doc.rect(0, 34, 210, 2.5, "F");
+      doc.setDrawColor(226, 232, 240);
+      doc.line(14, 36.5, 196, 36.5);
 
       let textX = 14;
       if (state.config.logoDataUrl) {
@@ -6625,16 +6627,18 @@
         } catch {}
       }
 
-      doc.setTextColor(255, 255, 255);
+      doc.setTextColor(20, 20, 20);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(15);
       doc.text(oficinaNome, textX, 14);
 
+      doc.setTextColor(71, 85, 105);
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9);
       const subLinha = [oficinaFone ? `Tel: ${oficinaFone}` : "", oficinaEnd ? oficinaEnd : ""].filter(Boolean).join("  |  ");
       if (subLinha) doc.text(subLinha.slice(0, 95), textX, 21);
 
+      doc.setTextColor(30, 41, 59);
       doc.setFont("helvetica", "bold");
       doc.text(
         ehOrcamento
